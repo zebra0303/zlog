@@ -4,9 +4,9 @@ import { useParams, useSearchParams, useNavigate } from "react-router";
 import { Rss, X, Tag, ArrowLeft, Search } from "lucide-react";
 import { PostCard } from "@/entities/post/ui/PostCard";
 import { SubscribeDialog } from "@/features/federation/ui/SubscribeDialog";
+import { SEOHead } from "@/features/site-settings/ui/SEOHead";
 import {
   Pagination,
-  SEOHead,
   Skeleton,
   Card,
   CardContent,
@@ -41,14 +41,32 @@ export default function CategoryDetailPage() {
 
   useEffect(() => {
     if (!slug) return;
-    void api.get<CategoryWithStats>(`/categories/${slug}`).then(async (c) => {
-      setCategory(c);
-      if (c.longDescription) setDescHtml(await parseMarkdown(c.longDescription));
-    });
+    const controller = new AbortController();
+    const isAborted = () => controller.signal.aborted;
+    // Clear previous category description before loading new slug
+    setCategory(null);
+    setDescHtml("");
+    void api
+      .get<CategoryWithStats>(`/categories/${slug}`)
+      .then(async (c) => {
+        if (isAborted()) return;
+        setCategory(c);
+        if (c.longDescription) {
+          const parsed = await parseMarkdown(c.longDescription);
+          if (!isAborted()) setDescHtml(parsed);
+        }
+      })
+      .catch(() => {
+        if (!isAborted()) setCategory(null);
+      });
+    return () => {
+      controller.abort();
+    };
   }, [slug]);
 
   useEffect(() => {
     if (!slug) return;
+    let cancelled = false;
     setIsLoading(true);
     const params = new URLSearchParams();
     params.set("category", slug);
@@ -58,12 +76,16 @@ export default function CategoryDetailPage() {
     void api
       .get<PaginatedResponse<PostWithCategory>>(`/posts?${params.toString()}`)
       .then((d) => {
+        if (cancelled) return;
         setPosts(d);
         setIsLoading(false);
       })
       .catch(() => {
-        setIsLoading(false);
+        if (!cancelled) setIsLoading(false);
       });
+    return () => {
+      cancelled = true;
+    };
   }, [slug, currentPage, currentTag, currentSearch]);
 
   // Sync searchInput when URL search param changes externally
@@ -169,6 +191,7 @@ export default function CategoryDetailPage() {
               handleSearchChange(e.target.value);
             }}
             placeholder={t("home_search_placeholder")}
+            aria-label={t("home_search_placeholder")}
             className="pr-8 pl-9"
           />
           {searchInput && (

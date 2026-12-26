@@ -134,9 +134,11 @@ export const PostCard = memo(function PostCard({ post, priority = false }: PostC
               {post.likeCount.toLocaleString()}
             </span>
           )}
-          {/* Estimated reading time */}
+          {/* Prefer server-computed readingTime so post list API can omit heavy markdown bodies */}
           <span className="flex items-center gap-1">
-            {t("reading_time_min", { min: String(estimateReadingTime(post.content)) })}
+            {t("reading_time_min", {
+              min: String(post.readingTime ?? estimateReadingTime(post.content)),
+            })}
           </span>
           {post.tags.map((tag) => {
             const tagParams = new URLSearchParams(location.search);

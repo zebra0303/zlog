@@ -13,6 +13,7 @@ import {
   cleanDb,
 } from "./helpers.js";
 import { eq } from "drizzle-orm";
+import { signWebhookPayload } from "../lib/webhookAuth.js";
 
 // Unmock syncService to test real implementation
 vi.unmock("../services/syncService.js");
@@ -137,9 +138,11 @@ describe("Federation & Sync Security", () => {
     let fetchSpy: ReturnType<typeof vi.fn>;
 
     beforeEach(() => {
+      // Return matching post ID for legacy live-verification callback against subscribed remote source
       fetchSpy = vi.fn().mockResolvedValue(
         new Response(
           JSON.stringify({
+            id: "remote-post-wh-1",
             displayName: "Remote Author",
             blogTitle: "Remote Blog",
           }),
@@ -219,6 +222,158 @@ describe("Federation & Sync Security", () => {
       expect(stored).toBeDefined();
       expect(stored?.title).toBe("Webhook Post");
       expect(stored?.localCategoryId).toBe(localCat.id);
+    });
+
+    it("should reject unauthenticated/unsubscribed webhooks with 403 and never auto-create records", async () => {
+      const rogueSite = "https://spoofed-blog.example.com";
+      const res = await app.request("/api/federation/webhook", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          event: "post.published",
+          post: {
+            id: "spoof-1",
+            title: "Spoofed",
+            slug: "spoofed",
+            content: "Injected content",
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          },
+          categoryId: "unknown-cat",
+          siteUrl: rogueSite,
+        }),
+      });
+      expect(res.status).toBe(403);
+
+      // Must never create remote_blogs or remote_posts for unsubscribed origins
+      const rogueBlog = db
+        .select()
+        .from(schema.remoteBlogs)
+        .where(eq(schema.remoteBlogs.siteUrl, rogueSite))
+        .get();
+      expect(rogueBlog).toBeUndefined();
+    });
+
+    it("should enforce HMAC-SHA256 webhook signature and handle post.unpublished via soft status", async () => {
+      const localCat = createTestCategory();
+      const remoteSiteUrl = "https://hmac-peer.example.com";
+      const secret = "a".repeat(64);
+      const rb = createTestRemoteBlog({ siteUrl: remoteSiteUrl });
+      const rcId = "rc-hmac-1";
+
+      db.insert(schema.remoteCategories)
+        .values({
+          id: rcId,
+          remoteBlogId: rb.id,
+          remoteId: "remote-cat-hmac",
+          name: "HMAC Category",
+          slug: "hmac-category",
+          createdAt: new Date().toISOString(),
+        })
+        .run();
+      db.insert(schema.categorySubscriptions)
+        .values({
+          id: "sub-hmac-1",
+          localCategoryId: localCat.id,
+          remoteCategoryId: rcId,
+          isActive: true,
+          webhookSecret: secret,
+          createdAt: new Date().toISOString(),
+        })
+        .run();
+
+      const payloadObj = {
+        event: "post.published" as const,
+        post: {
+          id: "hmac-post-1",
+          title: "Signed Post",
+          slug: "signed-post",
+          content: "Verified body",
+          excerpt: "Verified",
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        },
+        categoryId: "remote-cat-hmac",
+        siteUrl: remoteSiteUrl,
+      };
+      const rawBody = JSON.stringify(payloadObj);
+
+      // 1. Missing signature -> 401
+      const unsignedRes = await app.request("/api/federation/webhook", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: rawBody,
+      });
+      expect(unsignedRes.status).toBe(401);
+
+      // 2. Expired timestamp (> 5 min) -> 401
+      const expiredTs = String(Math.floor(Date.now() / 1000) - 600);
+      const expiredRes = await app.request("/api/federation/webhook", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Zlog-Timestamp": expiredTs,
+          "X-Zlog-Signature": signWebhookPayload(rawBody, expiredTs, secret),
+        },
+        body: rawBody,
+      });
+      expect(expiredRes.status).toBe(401);
+
+      // 3. Valid signature -> 200
+      const nowTs = String(Math.floor(Date.now() / 1000));
+      const validRes = await app.request("/api/federation/webhook", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Zlog-Timestamp": nowTs,
+          "X-Zlog-Signature": signWebhookPayload(rawBody, nowTs, secret),
+        },
+        body: rawBody,
+      });
+      expect(validRes.status).toBe(200);
+
+      // 4. post.unpublished -> soft-marks remoteStatus = "deleted" (preserves row)
+      const unpubBody = JSON.stringify({ ...payloadObj, event: "post.unpublished" });
+      const unpubRes = await app.request("/api/federation/webhook", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Zlog-Timestamp": nowTs,
+          "X-Zlog-Signature": signWebhookPayload(unpubBody, nowTs, secret),
+        },
+        body: unpubBody,
+      });
+      expect(unpubRes.status).toBe(200);
+
+      const stored = db
+        .select()
+        .from(schema.remotePosts)
+        .where(eq(schema.remotePosts.remoteUri, `${remoteSiteUrl}/posts/hmac-post-1`))
+        .get();
+      expect(stored).toBeDefined();
+      expect(stored?.remoteStatus).toBe("deleted");
+    });
+  });
+
+  describe("Secret category isolation in federation endpoints", () => {
+    it("should return 404 for secret category posts feed and single post endpoint", async () => {
+      const secretCat = createTestCategory({
+        name: "Private Notes",
+        slug: "private-notes",
+        isPublic: false,
+      });
+      const secretPost = createTestPost({
+        categoryId: secretCat.id,
+        title: "Top Secret",
+        slug: "top-secret",
+        status: "published",
+      });
+
+      const feedRes = await app.request(`/api/federation/categories/${secretCat.id}/posts`);
+      expect(feedRes.status).toBe(404);
+
+      const postRes = await app.request(`/api/federation/posts/${secretPost.id}`);
+      expect(postRes.status).toBe(404);
     });
   });
 

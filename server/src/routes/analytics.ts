@@ -4,10 +4,11 @@ import * as schema from "../db/schema.js";
 import { desc, gte, lt, sql } from "drizzle-orm";
 import { getCookie, setCookie } from "hono/cookie";
 import { generateId } from "../lib/uuid.js";
-import { authMiddleware, verifyToken } from "../middleware/auth.js";
+import { authMiddleware, resolveValidAdmin } from "../middleware/auth.js";
 import { parseUserAgent } from "../lib/userAgent.js";
+import { getClientIp } from "../lib/clientIp.js";
+import { lookupCountry } from "../lib/geoip.js";
 import type { AppVariables } from "../types/env.js";
-import geoip from "geoip-lite";
 
 const analytics = new Hono<{ Variables: AppVariables }>();
 
@@ -19,22 +20,18 @@ analytics.post("/visit", async (c) => {
     return c.json({ counted: false, reason: "already_visited" });
   }
 
-  // 2. Check Admin (via Token)
+  // 2. Check Admin (via Token + tokenVersion)
   // If it's a valid admin token, we DO NOT count the visit.
-  const token = getCookie(c, "zlog_token");
-  if (token) {
-    const ownerId = await verifyToken(token);
-    if (ownerId) {
-      return c.json({ counted: false, reason: "is_admin" });
-    }
+  if (await resolveValidAdmin(c)) {
+    return c.json({ counted: false, reason: "is_admin" });
   }
 
-  const xForwardedFor = c.req.header("x-forwarded-for");
-  const ip = xForwardedFor?.split(",")[0]?.trim() ?? c.req.header("x-real-ip") ?? null;
+  const extractedIp = getClientIp(c);
+  const ip = extractedIp === "unknown" ? null : extractedIp;
   const userAgent = c.req.header("user-agent");
   const referer = c.req.header("referer");
   const { os, browser } = parseUserAgent(userAgent ?? "");
-  const country = ip ? (geoip.lookup(ip)?.country ?? null) : null;
+  const country = lookupCountry(ip);
 
   const nowISO = new Date().toISOString();
   const twentyFourHoursAgoStr = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();

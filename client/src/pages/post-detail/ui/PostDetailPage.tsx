@@ -22,7 +22,6 @@ import {
   Button,
   Card,
   CardContent,
-  SEOHead,
   Skeleton,
   LazyImage,
   useToast,
@@ -30,6 +29,8 @@ import {
   OfflineFallback,
   NotFoundFallback,
 } from "@/shared/ui";
+import { SEOHead } from "@/features/site-settings/ui/SEOHead";
+import { useSiteSettingsStore } from "@/features/site-settings/model/store";
 import { api, queryClient } from "@/shared/api/client";
 import { queryKeys } from "@/shared/api/queryKeys";
 import { formatDate } from "@/shared/lib/formatDate";
@@ -65,6 +66,7 @@ export default function PostDetailPage() {
   const location = useLocation();
   const backTo = (location.state as { from?: string } | null)?.from ?? "/";
   const { isAuthenticated } = useAuthStore();
+  const commentMode = useSiteSettingsStore((s) => s.settings.comment_mode);
   const { t } = useI18n();
   const { showToast } = useToast();
   const { confirm } = useConfirm();
@@ -89,6 +91,12 @@ export default function PostDetailPage() {
 
   useEffect(() => {
     if (!slug) return;
+    const controller = new AbortController();
+    const isAborted = () => controller.signal.aborted;
+    // Reset stale error and previous post state when navigating between slugs
+    setError(null);
+    setPost(null);
+    setHtmlContent("");
     setIsLoading(true);
     const referrer = document.referrer;
     void api
@@ -97,17 +105,24 @@ export default function PostDetailPage() {
         referrer ? { "X-Referrer": referrer } : undefined,
       )
       .then(async (data) => {
+        if (isAborted()) return;
         setPost(data);
         setLocalCommentCount(data.commentCount);
         setLocalLikeCount(data.likeCount);
         setIsLiked(!!data.isLikedByMe);
-        setHtmlContent(await parseMarkdown(data.content));
+        const parsed = await parseMarkdown(data.content);
+        if (isAborted()) return;
+        setHtmlContent(parsed);
         setIsLoading(false);
       })
       .catch((err: unknown) => {
+        if (isAborted()) return;
         setError(getErrorMessage(err, "Failed to load post"));
         setIsLoading(false);
       });
+    return () => {
+      controller.abort();
+    };
     // Exclude i18n `t` so switching UI language does not re-fetch the post and inflate views
   }, [slug]);
 
@@ -390,7 +405,7 @@ export default function PostDetailPage() {
           {localLikeCount > 0 && (
             <span className="flex items-center gap-1">
               <Heart
-                className={`h-4 w-4 ${isLiked ? "fill-[var(--color-accent)] text-[var(--color-accent)]" : ""}`}
+                className={`h-4 w-4 ${isLiked ? "fill-[var(--color-highlight)] text-[var(--color-highlight)]" : ""}`}
               />
               {localLikeCount.toLocaleString()}
             </span>
@@ -432,19 +447,25 @@ export default function PostDetailPage() {
 
           <div className="mt-8 flex justify-center border-t border-[var(--color-border)] pt-6">
             <button
+              type="button"
               onClick={handleLike}
               disabled={isLikeSubmitting || isAuthenticated}
+              aria-pressed={isLiked}
+              aria-label={isLiked ? t("post_like_removed") : t("post_like_added")}
               title={isAuthenticated ? t("post_like_admin_forbidden") : ""}
               className={`group flex items-center gap-2 rounded-full border-2 px-4 py-1.5 transition-all ${
                 isAuthenticated
                   ? "cursor-not-allowed border-[var(--color-border)] opacity-50"
                   : isLiked
-                    ? "border-[var(--color-accent)] text-[var(--color-accent)] shadow-sm active:scale-95"
-                    : "border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-secondary)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] active:scale-95"
+                    ? "border-[var(--color-highlight)] text-[var(--color-highlight)] shadow-sm active:scale-95"
+                    : "border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-secondary)] hover:border-[var(--color-highlight)] hover:text-[var(--color-highlight)] active:scale-95"
               }`}
               style={
                 !isAuthenticated && isLiked
-                  ? { backgroundColor: "color-mix(in srgb, var(--color-accent), transparent 92%)" }
+                  ? {
+                      backgroundColor:
+                        "color-mix(in srgb, var(--color-highlight), transparent 90%)",
+                    }
                   : {}
               }
             >
@@ -493,7 +514,12 @@ export default function PostDetailPage() {
       )}
       {/* CommentSection already owns id="comments"; avoid duplicate DOM IDs */}
       <div className="mt-8" data-print-hide>
-        <CommentSection postId={post.id} onCountChange={handleCommentCountChange} />
+        <CommentSection
+          postId={post.id}
+          commentMode={commentMode}
+          isAdmin={isAuthenticated}
+          onCountChange={handleCommentCountChange}
+        />
       </div>
       {/* Desktop TOC sidebar */}
       {tocItems.length > 2 && (

@@ -53,6 +53,8 @@ export default tseslint.config(
     rules: {
       ...react.configs.recommended.rules,
       ...reactHooks.configs.recommended.rules,
+      // Disable React Hooks v7 compiler rule for existing async data-fetching effects
+      "react-hooks/set-state-in-effect": "off",
       "react/react-in-jsx-scope": "off",
       "react/prop-types": "off",
     },

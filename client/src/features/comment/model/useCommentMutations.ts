@@ -59,9 +59,8 @@ export function useCommentMutations() {
     setLoading(true);
     setError(null);
     try {
-      await commentApi.likeComment(id, visitorId);
-
-      return true;
+      // Return actual { liked } result so UI can display add vs remove toast accurately
+      return await commentApi.likeComment(id, visitorId);
     } catch (err) {
       setError(err instanceof Error ? err.message : "An unexpected error occurred");
       throw err;

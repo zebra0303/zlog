@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { Hono } from "hono";
 import { rateLimit } from "../middleware/rateLimit.js";
+import { createApp } from "../app.js";
+import { cleanDb, seedTestAdmin, seedDefaultSettings, createTestPost } from "./helpers.js";
 
 describe("rateLimit middleware", () => {
   const originalNodeEnv = process.env.NODE_ENV;
@@ -70,5 +72,36 @@ describe("rateLimit middleware", () => {
     // Same store key, should be blocked
     const resA2 = await app.request("/a/test");
     expect(resA2.status).toBe(429);
+  });
+
+  it("should NOT rate-limit GET /api/posts/:postId/comments while rate-limiting POST", async () => {
+    cleanDb();
+    seedTestAdmin();
+    seedDefaultSettings();
+    const post = createTestPost();
+    const fullApp = createApp();
+
+    // 15 GET comment reads must all succeed without hitting the 10/min POST comment limiter
+    for (let i = 0; i < 15; i++) {
+      const res = await fullApp.request(`/api/posts/${post.id}/comments`);
+      expect(res.status).toBe(200);
+    }
+
+    // 11th POST comment creation within 60s must be rate-limited with 429
+    let lastStatus = 0;
+    for (let i = 0; i < 11; i++) {
+      const res = await fullApp.request(`/api/posts/${post.id}/comments`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          authorName: "Tester",
+          authorEmail: "tester@example.com",
+          content: `Comment ${i}`,
+          password: "secret",
+        }),
+      });
+      lastStatus = res.status;
+    }
+    expect(lastStatus).toBe(429);
   });
 });

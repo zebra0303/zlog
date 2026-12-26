@@ -3,7 +3,6 @@ import { Sticker } from "lucide-react";
 import { useClickOutside } from "@/shared/hooks/useClickOutside";
 import { useI18n } from "@/shared/i18n";
 import { usePopoverAlignment } from "@/shared/hooks/usePopoverAlignment";
-import { useThemeStore } from "@/features/toggle-theme/model/store";
 
 const StickerPicker = lazy(() => import("../StickerPicker"));
 const giphyApiKey = (import.meta.env.VITE_GIPHY_API_KEY ?? "") as string;
@@ -13,6 +12,7 @@ interface StickerPickerWrapperProps {
   onToggle: () => void;
   onClose: () => void;
   applyInsert: (text: string) => void;
+  isDark?: boolean;
 }
 
 export function StickerPickerWrapper({
@@ -20,9 +20,13 @@ export function StickerPickerWrapper({
   onToggle,
   onClose,
   applyInsert,
+  isDark,
 }: StickerPickerWrapperProps) {
   const { t } = useI18n();
-  const { isDark } = useThemeStore();
+  // Read dark class from document when prop omitted so shared layer stays decoupled from features
+  const resolvedDark =
+    isDark ??
+    (typeof document !== "undefined" && document.documentElement.classList.contains("dark"));
   const { alignPopover } = usePopoverAlignment();
   const stickerRef = useRef<HTMLDivElement>(null);
   const stickerPopoverRef = useRef<HTMLDivElement>(null);
@@ -61,7 +65,7 @@ export function StickerPickerWrapper({
           >
             <StickerPicker
               apiKey={giphyApiKey}
-              isDark={isDark}
+              isDark={resolvedDark}
               onSelect={(url) => {
                 applyInsert(`![sticker](${url}?align=center&width=180)\n`);
                 onClose();

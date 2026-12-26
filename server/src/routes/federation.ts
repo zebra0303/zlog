@@ -1,7 +1,8 @@
+import crypto from "node:crypto";
 import { Hono } from "hono";
 import { db } from "../db/index.js";
 import * as schema from "../db/schema.js";
-import { eq, and, desc, inArray } from "drizzle-orm";
+import { eq, and, desc } from "drizzle-orm";
 import { generateId } from "../lib/uuid.js";
 import { authMiddleware } from "../middleware/auth.js";
 import {
@@ -11,9 +12,27 @@ import {
   safeOutboundFetch,
 } from "../lib/remoteUrl.js";
 import { federationService } from "../services/federation.js";
+import { syncSubscription } from "../services/syncService.js";
 import type { WebhookEvent } from "@zlog/shared";
 
 const federationRoute = new Hono();
+const SAFE_REMOTE_ID_REGEX = /^[a-zA-Z0-9_-]+$/;
+
+function getMySiteUrl(): string {
+  const ownerRecord = db.select().from(schema.owner).limit(1).get();
+  return (ownerRecord?.siteUrl ?? process.env.SITE_URL ?? "http://localhost:3000").replace(
+    /\/+$/,
+    "",
+  );
+}
+
+function extractValidatedRemotePostId(remoteUri: string | null): string | null {
+  if (!remoteUri) return null;
+  const uriParts = remoteUri.split("/posts/");
+  const candidate = uriParts.length > 1 ? uriParts[uriParts.length - 1] : null;
+  if (!candidate || !SAFE_REMOTE_ID_REGEX.test(candidate)) return null;
+  return candidate;
+}
 
 federationRoute.get("/info", (c) => {
   try {
@@ -40,8 +59,11 @@ federationRoute.get("/categories/:id/posts", (c) => {
     const posts = federationService.getCategoryPosts(categoryId, subscriberUrl, since, limitParam);
     return c.json(posts);
   } catch (err) {
+    if (err instanceof Error && err.message === "Category not found.") {
+      return c.json({ error: err.message }, 404);
+    }
     if (err instanceof Error && err.message === "ERR_SUBSCRIPTION_REVOKED") {
-      return c.json({ error: err instanceof Error ? err.message : "Error" }, 403);
+      return c.json({ error: err.message }, 403);
     }
     return c.json({ error: "Internal Server Error" }, 500);
   }
@@ -70,19 +92,22 @@ federationRoute.post("/posts/:id/view", async (c) => {
     return c.json({ success: true });
   } catch (err) {
     if (err instanceof Error && err.message === "Unauthorized subscriber.") {
-      return c.json({ error: err instanceof Error ? err.message : "Error" }, 403);
+      return c.json({ error: err.message }, 403);
     }
     return c.json({ error: err instanceof Error ? err.message : "Error" }, 404);
   }
 });
 
 federationRoute.post("/subscribe", async (c) => {
-  const body = await c.req.json<{
-    categoryId: string;
-    subscriberUrl: string;
-    callbackUrl: string;
-  }>();
-  if (!body.categoryId || !body.subscriberUrl || !body.callbackUrl) {
+  const body = await c.req
+    .json<{
+      categoryId?: string;
+      subscriberUrl?: string;
+      callbackUrl?: string;
+      webhookSecret?: string;
+    }>()
+    .catch(() => null);
+  if (!body?.categoryId || !body.subscriberUrl || !body.callbackUrl) {
     return c.json({ error: "Required fields are missing." }, 400);
   }
 
@@ -91,31 +116,63 @@ federationRoute.post("/subscribe", async (c) => {
       body.categoryId,
       body.subscriberUrl,
       body.callbackUrl,
+      body.webhookSecret,
     );
     return c.json(result, result.message.includes("registered") ? 201 : 200);
   } catch (err) {
-    if (err instanceof Error && err.message === "Category not found.")
-      return c.json({ error: err instanceof Error ? err.message : "Error" }, 404);
+    if (err instanceof Error && err.message === "Category not found.") {
+      return c.json({ error: err.message }, 404);
+    }
+    if (err instanceof Error && err.message === "ERR_SUBSCRIBER_UNAUTHORIZED") {
+      return c.json({ error: err.message }, 403);
+    }
     return c.json({ error: err instanceof Error ? err.message : "Error" }, 400);
   }
 });
 
 federationRoute.post("/unsubscribe", async (c) => {
-  const body = await c.req.json<{ categoryId: string; subscriberUrl: string }>();
+  const body = await c.req
+    .json<{ categoryId?: string; subscriberUrl?: string; webhookSecret?: string }>()
+    .catch(() => null);
+  if (!body?.categoryId || !body.subscriberUrl) {
+    return c.json({ error: "Required fields are missing." }, 400);
+  }
+
   try {
-    federationService.unsubscribe(body.categoryId, body.subscriberUrl);
+    federationService.unsubscribe(body.categoryId, body.subscriberUrl, body.webhookSecret);
     return c.json({ message: "Subscription has been cancelled." });
   } catch (err) {
+    if (err instanceof Error && err.message === "ERR_SUBSCRIBER_UNAUTHORIZED") {
+      return c.json({ error: err.message }, 403);
+    }
     return c.json({ error: err instanceof Error ? err.message : "Error" }, 404);
   }
 });
 
 federationRoute.post("/webhook", async (c) => {
-  const body = await c.req.json<Partial<WebhookEvent>>();
+  // Read raw body text so HMAC-SHA256 signature verification checks the exact transmitted payload
+  const rawBody = await c.req.text();
+  let body: Partial<WebhookEvent>;
   try {
-    const result = await federationService.handleWebhook(body);
+    body = JSON.parse(rawBody) as Partial<WebhookEvent>;
+  } catch {
+    return c.json({ error: "Invalid JSON payload." }, 400);
+  }
+
+  try {
+    const result = await federationService.handleWebhook(body, {
+      rawBody,
+      signature: c.req.header("X-Zlog-Signature"),
+      timestamp: c.req.header("X-Zlog-Timestamp"),
+    });
     return c.json(result);
   } catch (err) {
+    if (err instanceof Error && err.message === "ERR_WEBHOOK_UNAUTHORIZED") {
+      return c.json({ error: err.message }, 401);
+    }
+    if (err instanceof Error && err.message === "ERR_WEBHOOK_UNSUBSCRIBED") {
+      return c.json({ error: err.message }, 403);
+    }
     return c.json({ error: err instanceof Error ? err.message : "Error" }, 400);
   }
 });
@@ -134,15 +191,12 @@ federationRoute.post("/local-subscribe", authMiddleware, async (c) => {
     return c.json({ error: "Required fields are missing." }, 400);
   }
 
-  const ownerRecord = db.select().from(schema.owner).limit(1).get();
-  const mySiteUrl = (
-    ownerRecord?.siteUrl ??
-    process.env.SITE_URL ??
-    "http://localhost:3000"
-  ).replace(/\/+$/, "");
+  const mySiteUrl = getMySiteUrl();
+  // Strip trailing slashes consistently to avoid duplicate remote_blogs records
+  const cleanRemoteSiteUrl = body.remoteSiteUrl.trim().replace(/\/+$/, "");
 
   try {
-    validateRemoteUrl(body.remoteSiteUrl, mySiteUrl);
+    validateRemoteUrl(cleanRemoteSiteUrl, mySiteUrl);
   } catch (err) {
     return c.json({ error: err instanceof Error ? err.message : "Invalid URL." }, 400);
   }
@@ -159,13 +213,13 @@ federationRoute.post("/local-subscribe", authMiddleware, async (c) => {
   let remoteBlog = db
     .select()
     .from(schema.remoteBlogs)
-    .where(eq(schema.remoteBlogs.siteUrl, body.remoteSiteUrl))
+    .where(eq(schema.remoteBlogs.siteUrl, cleanRemoteSiteUrl))
     .get();
   if (!remoteBlog) {
     const id = generateId();
     try {
       const infoRes = await safeOutboundFetch(
-        `${body.remoteSiteUrl}/api/federation/info`,
+        `${cleanRemoteSiteUrl}/api/federation/info`,
         { signal: AbortSignal.timeout(10000) },
         mySiteUrl,
       );
@@ -177,16 +231,16 @@ federationRoute.post("/local-subscribe", authMiddleware, async (c) => {
       db.insert(schema.remoteBlogs)
         .values({
           id,
-          siteUrl: body.remoteSiteUrl,
+          siteUrl: cleanRemoteSiteUrl,
           displayName: info.displayName ?? null,
           blogTitle: info.blogTitle ?? null,
-          avatarUrl: fixRemoteUrl(info.avatarUrl ?? null, body.remoteSiteUrl),
+          avatarUrl: fixRemoteUrl(info.avatarUrl ?? null, cleanRemoteSiteUrl),
           createdAt: new Date().toISOString(),
         })
         .run();
     } catch {
       db.insert(schema.remoteBlogs)
-        .values({ id, siteUrl: body.remoteSiteUrl, createdAt: new Date().toISOString() })
+        .values({ id, siteUrl: cleanRemoteSiteUrl, createdAt: new Date().toISOString() })
         .run();
     }
     // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
@@ -235,9 +289,12 @@ federationRoute.post("/local-subscribe", authMiddleware, async (c) => {
       ),
     )
     .get();
+
+  const webhookSecret = existingSub?.webhookSecret ?? crypto.randomBytes(32).toString("hex");
+
   if (existingSub) {
     db.update(schema.categorySubscriptions)
-      .set({ isActive: true })
+      .set({ isActive: true, webhookSecret })
       .where(eq(schema.categorySubscriptions.id, existingSub.id))
       .run();
     // Restore localCategoryId for existing remotePosts
@@ -250,6 +307,28 @@ federationRoute.post("/local-subscribe", authMiddleware, async (c) => {
         ),
       )
       .run();
+
+    // Notify remote blog to reactivate webhook delivery with shared secret
+    try {
+      await safeOutboundFetch(
+        `${cleanRemoteSiteUrl}/api/federation/subscribe`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            categoryId: body.remoteCategoryId,
+            subscriberUrl: mySiteUrl,
+            callbackUrl: `${mySiteUrl}/api/federation/webhook`,
+            webhookSecret,
+          }),
+          signal: AbortSignal.timeout(10000),
+        },
+        mySiteUrl,
+      );
+    } catch {
+      console.warn("⚠️ Failed to reactivate remote subscription (local subscription persisted)");
+    }
+
     return c.json({
       message: "Subscription has been reactivated.",
       subscriptionId: existingSub.id,
@@ -262,14 +341,15 @@ federationRoute.post("/local-subscribe", authMiddleware, async (c) => {
       id: subId,
       localCategoryId: localCat.id,
       remoteCategoryId: remoteCat.id,
+      webhookSecret,
       createdAt: new Date().toISOString(),
     })
     .run();
 
-  // Register as subscriber on remote blog (for webhook delivery — local subscription persists on failure)
+  // Register as subscriber on remote blog with HMAC shared secret (local subscription persists on failure)
   try {
     await safeOutboundFetch(
-      `${body.remoteSiteUrl}/api/federation/subscribe`,
+      `${cleanRemoteSiteUrl}/api/federation/subscribe`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -277,6 +357,7 @@ federationRoute.post("/local-subscribe", authMiddleware, async (c) => {
           categoryId: body.remoteCategoryId,
           subscriberUrl: mySiteUrl,
           callbackUrl: `${mySiteUrl}/api/federation/webhook`,
+          webhookSecret,
         }),
         signal: AbortSignal.timeout(10000),
       },
@@ -300,6 +381,8 @@ federationRoute.post("/local-unsubscribe", authMiddleware, async (c) => {
     localCategorySlug: string;
   }>();
 
+  const cleanRemoteSiteUrl = body.remoteSiteUrl.trim().replace(/\/+$/, "");
+
   const localCat = db
     .select()
     .from(schema.categories)
@@ -310,7 +393,7 @@ federationRoute.post("/local-unsubscribe", authMiddleware, async (c) => {
   const remoteBlog = db
     .select()
     .from(schema.remoteBlogs)
-    .where(eq(schema.remoteBlogs.siteUrl, body.remoteSiteUrl))
+    .where(eq(schema.remoteBlogs.siteUrl, cleanRemoteSiteUrl))
     .get();
   if (!remoteBlog) return c.json({ error: "Remote blog not found." }, 404);
 
@@ -342,6 +425,39 @@ federationRoute.post("/local-unsubscribe", authMiddleware, async (c) => {
     .set({ isActive: false })
     .where(eq(schema.categorySubscriptions.id, sub.id))
     .run();
+
+  // Hide synced remote posts from the local category feed upon unsubscribe
+  db.update(schema.remotePosts)
+    .set({ localCategoryId: null })
+    .where(
+      and(
+        eq(schema.remotePosts.remoteCategoryId, remoteCat.id),
+        eq(schema.remotePosts.localCategoryId, localCat.id),
+      ),
+    )
+    .run();
+
+  // Notify remote blog to stop delivering webhooks
+  const mySiteUrl = getMySiteUrl();
+  try {
+    await safeOutboundFetch(
+      `${remoteBlog.siteUrl}/api/federation/unsubscribe`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          categoryId: remoteCat.remoteId,
+          subscriberUrl: mySiteUrl,
+          ...(sub.webhookSecret ? { webhookSecret: sub.webhookSecret } : {}),
+        }),
+        signal: AbortSignal.timeout(10000),
+      },
+      mySiteUrl,
+    );
+  } catch {
+    console.warn("⚠️ Failed to notify remote blog of unsubscription");
+  }
+
   return c.json({ message: "Local subscription cancelled." });
 });
 
@@ -366,16 +482,17 @@ federationRoute.get("/remote-posts/:id", async (c) => {
       }
     : null;
 
-  // Check latest status from source blog (background verification)
+  // Check latest status from source blog via SSRF-hardened fetch
   if (remoteBlog && rp.remoteUri) {
-    // remoteUri format: "https://blog.example.com/posts/{postId}"
-    const uriParts = rp.remoteUri.split("/posts/");
-    const remotePostId = uriParts.length > 1 ? uriParts[uriParts.length - 1] : null;
+    const remotePostId = extractValidatedRemotePostId(rp.remoteUri);
     if (remotePostId) {
+      const mySiteUrl = getMySiteUrl();
       try {
-        const res = await fetch(`${remoteBlog.siteUrl}/api/federation/posts/${remotePostId}`, {
-          signal: AbortSignal.timeout(5000),
-        });
+        const res = await safeOutboundFetch(
+          `${remoteBlog.siteUrl}/api/federation/posts/${remotePostId}`,
+          { signal: AbortSignal.timeout(5000) },
+          mySiteUrl,
+        );
         const now = new Date().toISOString();
         if (res.status === 404) {
           // Source deleted → update local status
@@ -457,21 +574,21 @@ federationRoute.get("/remote-posts/:id/comments", async (c) => {
     return c.json({ error: "Remote blog information missing." }, 404);
   }
 
-  // remoteUri format: "https://blog.example.com/posts/{postId}"
-  const uriParts = rp.remoteUri.split("/posts/");
-  const remotePostId = uriParts.length > 1 ? uriParts[uriParts.length - 1] : null;
-
+  const remotePostId = extractValidatedRemotePostId(rp.remoteUri);
   if (!remotePostId) {
     return c.json({ error: "Invalid remote URI." }, 400);
   }
 
   try {
+    const mySiteUrl = getMySiteUrl();
     const url = new URL(`${remoteBlog.siteUrl}/api/posts/${remotePostId}/comments`);
     if (pageStr) url.searchParams.set("page", pageStr);
 
-    const res = await fetch(url.toString(), {
-      signal: AbortSignal.timeout(5000),
-    });
+    const res = await safeOutboundFetch(
+      url.toString(),
+      { signal: AbortSignal.timeout(5000) },
+      mySiteUrl,
+    );
 
     if (!res.ok) {
       return c.json({ error: `Remote server returned ${res.status}` }, 502);
@@ -489,8 +606,7 @@ federationRoute.get("/remote-categories", authMiddleware, async (c) => {
   const url = c.req.query("url");
   if (!url) return c.json({ error: "url parameter is required." }, 400);
 
-  const ownerRecord = db.select().from(schema.owner).limit(1).get();
-  const mySiteUrl = ownerRecord?.siteUrl ?? "";
+  const mySiteUrl = getMySiteUrl();
 
   try {
     validateRemoteUrl(url, mySiteUrl);
@@ -560,143 +676,24 @@ federationRoute.post("/subscriptions/:id/sync", authMiddleware, async (c) => {
     .get();
   if (!sub) return c.json({ error: "Subscription not found." }, 404);
 
-  const remoteCat = db
-    .select()
-    .from(schema.remoteCategories)
-    .where(eq(schema.remoteCategories.id, sub.remoteCategoryId))
-    .get();
-  if (!remoteCat) return c.json({ error: "Remote category not found." }, 404);
-
-  const remoteBlog = db
-    .select()
-    .from(schema.remoteBlogs)
-    .where(eq(schema.remoteBlogs.id, remoteCat.remoteBlogId))
-    .get();
-  if (!remoteBlog) return c.json({ error: "Remote blog not found." }, 404);
-
   try {
-    const ownerRecord = db.select().from(schema.owner).limit(1).get();
-    const mySiteUrl = (ownerRecord?.siteUrl ?? "").replace(/\/+$/, "");
-
-    // Always fetch all posts to refresh image URLs etc.
-    const postsUrl = `${remoteBlog.siteUrl}/api/federation/categories/${remoteCat.remoteId}/posts`;
-    const res = await fetch(postsUrl, {
-      headers: {
-        "X-Zlog-Subscriber-Url": mySiteUrl,
-      },
-      signal: AbortSignal.timeout(15000),
-    });
-
-    if (res.status === 403) {
-      // Subscription revoked by remote blog
-      db.update(schema.categorySubscriptions)
-        .set({ isActive: false })
-        .where(eq(schema.categorySubscriptions.id, id))
-        .run();
-
-      // Mark all synced posts as unreachable
-      db.update(schema.remotePosts)
-        .set({ remoteStatus: "unreachable", fetchedAt: new Date().toISOString() })
-        .where(eq(schema.remotePosts.remoteCategoryId, sub.remoteCategoryId))
-        .run();
-
-      return c.json({ error: "ERR_SUBSCRIPTION_REVOKED" }, 403);
-    }
-
-    if (!res.ok) return c.json({ error: `Remote server error: ${res.status}` }, 502);
-    const posts = (await res.json()) as {
-      id: string;
-      title: string;
-      slug: string;
-      content: string;
-      excerpt?: string;
-      coverImage?: string;
-      coverImageWidth?: number;
-      coverImageHeight?: number;
-      uri?: string;
-      createdAt: string;
-      updatedAt: string;
-    }[];
-
-    const now = new Date().toISOString();
-    let synced = 0;
-
-    // Batch-load existing remote posts by URI to avoid N+1 queries
-    const remoteUris = posts.map((p) => {
-      const rawUri = p.uri ?? `${remoteBlog.siteUrl}/posts/${p.id}`;
-      return rawUri.replace(/^https?:\/\/[^/]+/, remoteBlog.siteUrl);
-    });
-    const existingMap = new Map<string, typeof schema.remotePosts.$inferSelect>();
-    if (remoteUris.length > 0) {
-      const rows = db
-        .select()
-        .from(schema.remotePosts)
-        .where(inArray(schema.remotePosts.remoteUri, remoteUris))
-        .all();
-      for (const r of rows) existingMap.set(r.remoteUri, r);
-    }
-
-    for (const post of posts) {
-      // URI domain may be wrong (e.g., http://localhost/posts/...) — replace with actual remoteBlog URL
-      const rawUri = post.uri ?? `${remoteBlog.siteUrl}/posts/${post.id}`;
-      const remoteUri = rawUri.replace(/^https?:\/\/[^/]+/, remoteBlog.siteUrl);
-      const fixedContent = fixRemoteContentUrls(post.content, remoteBlog.siteUrl);
-      const fixedCover = fixRemoteUrl(post.coverImage ?? null, remoteBlog.siteUrl);
-      const existing = existingMap.get(remoteUri);
-      if (existing) {
-        db.update(schema.remotePosts)
-          .set({
-            title: post.title,
-            slug: post.slug,
-            content: fixedContent,
-            excerpt: post.excerpt ?? null,
-            coverImage: fixedCover,
-            coverImageWidth: post.coverImageWidth ?? null,
-            coverImageHeight: post.coverImageHeight ?? null,
-            remoteStatus: "published",
-            remoteUpdatedAt: post.updatedAt,
-            fetchedAt: now,
-            localCategoryId: sub.localCategoryId,
-          })
-          .where(eq(schema.remotePosts.id, existing.id))
-          .run();
-      } else {
-        db.insert(schema.remotePosts)
-          .values({
-            id: generateId(),
-            remoteUri,
-            remoteBlogId: remoteBlog.id,
-            remoteCategoryId: remoteCat.id,
-            localCategoryId: sub.localCategoryId,
-            title: post.title,
-            slug: post.slug,
-            content: fixedContent,
-            excerpt: post.excerpt ?? null,
-            coverImage: fixedCover,
-            coverImageWidth: post.coverImageWidth ?? null,
-            coverImageHeight: post.coverImageHeight ?? null,
-            remoteStatus: "published",
-            authorName: remoteBlog.displayName,
-            remoteCreatedAt: post.createdAt,
-            remoteUpdatedAt: post.updatedAt,
-            fetchedAt: now,
-          })
-          .run();
-      }
-      synced++;
-    }
-
-    db.update(schema.categorySubscriptions)
-      .set({ lastSyncedAt: now })
+    // Delegate manual sync to syncService to share SSRF protection, transactions, and in-flight locks
+    const synced = await syncSubscription(sub, { forceFullSync: true });
+    const refreshed = db
+      .select({ lastSyncedAt: schema.categorySubscriptions.lastSyncedAt })
+      .from(schema.categorySubscriptions)
       .where(eq(schema.categorySubscriptions.id, id))
-      .run();
+      .get();
 
     return c.json({
       message: `${synced} post(s) synced.`,
       syncedCount: synced,
-      lastSyncedAt: now,
+      lastSyncedAt: refreshed?.lastSyncedAt ?? new Date().toISOString(),
     });
   } catch (err) {
+    if (err instanceof Error && err.message === "ERR_SUBSCRIPTION_REVOKED") {
+      return c.json({ error: "ERR_SUBSCRIPTION_REVOKED" }, 403);
+    }
     console.error("❌ Manual sync failed:", err);
     return c.json({ error: "Failed to connect to remote server." }, 502);
   }
@@ -746,7 +743,7 @@ federationRoute.put("/subscriptions/:id/toggle", authMiddleware, (c) => {
 });
 
 // ============ Admin: delete subscription ============
-federationRoute.delete("/subscriptions/:id", authMiddleware, (c) => {
+federationRoute.delete("/subscriptions/:id", authMiddleware, async (c) => {
   const id = c.req.param("id") ?? "";
   const existing = db
     .select()
@@ -754,6 +751,20 @@ federationRoute.delete("/subscriptions/:id", authMiddleware, (c) => {
     .where(eq(schema.categorySubscriptions.id, id))
     .get();
   if (!existing) return c.json({ error: "Subscription not found." }, 404);
+
+  const remoteCat = db
+    .select()
+    .from(schema.remoteCategories)
+    .where(eq(schema.remoteCategories.id, existing.remoteCategoryId))
+    .get();
+  const remoteBlog = remoteCat
+    ? db
+        .select()
+        .from(schema.remoteBlogs)
+        .where(eq(schema.remoteBlogs.id, remoteCat.remoteBlogId))
+        .get()
+    : null;
+
   // Set localCategoryId to null in remotePosts
   db.update(schema.remotePosts)
     .set({ localCategoryId: null })
@@ -766,6 +777,30 @@ federationRoute.delete("/subscriptions/:id", authMiddleware, (c) => {
     .run();
   // Permanently delete subscription record
   db.delete(schema.categorySubscriptions).where(eq(schema.categorySubscriptions.id, id)).run();
+
+  // Notify remote blog to deactivate outbound webhook delivery
+  if (remoteCat && remoteBlog) {
+    const mySiteUrl = getMySiteUrl();
+    try {
+      await safeOutboundFetch(
+        `${remoteBlog.siteUrl}/api/federation/unsubscribe`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            categoryId: remoteCat.remoteId,
+            subscriberUrl: mySiteUrl,
+            ...(existing.webhookSecret ? { webhookSecret: existing.webhookSecret } : {}),
+          }),
+          signal: AbortSignal.timeout(10000),
+        },
+        mySiteUrl,
+      );
+    } catch {
+      console.warn("⚠️ Failed to notify remote blog of subscription deletion");
+    }
+  }
+
   return c.json({ message: "Subscription deleted." });
 });
 

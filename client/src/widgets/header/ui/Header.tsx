@@ -25,6 +25,25 @@ export function Header() {
   };
   const headerRef = useRef<HTMLElement>(null);
 
+  // Close mobile menu on Escape key or pointer interaction outside header
+  useEffect(() => {
+    if (!isMobileMenuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setIsMobileMenuOpen(false);
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      if (headerRef.current && e.target instanceof Node && !headerRef.current.contains(e.target)) {
+        setIsMobileMenuOpen(false);
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("pointerdown", onPointerDown);
+    };
+  }, [isMobileMenuOpen]);
+
   const blogTitle = profile?.blogTitle ?? settings.blog_title ?? "zlog";
 
   const customStyle = getHeaderStyle(isDark);
@@ -101,6 +120,8 @@ export function Header() {
               <img
                 src={profile.avatarUrl}
                 alt={blogTitle}
+                width={32}
+                height={32}
                 className="h-8 w-8 shrink-0 rounded-full object-cover"
               />
             ) : (
@@ -231,6 +252,7 @@ export function Header() {
                     </Link>
                     <div className="border-border/50 mx-3 my-1 border-t" />
                     <button
+                      type="button"
                       className="hover:bg-background/80 flex w-full items-center gap-2 px-4 py-2 text-sm font-medium text-[var(--color-destructive)]"
                       onClick={() => {
                         handleLogout();

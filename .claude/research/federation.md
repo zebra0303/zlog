@@ -1,6 +1,6 @@
 # zlog Federation Subscription System — Complete Technical Reference
 
-**Date:** 2026-11-21 (updated)
+**Date:** 2026-12-26 (updated)
 **Scope:** Exhaustive line-by-line analysis of all federation subscription logic across server and client
 
 ---
@@ -46,19 +46,21 @@ The zlog federation system enables peer-to-peer blog networking through a **Subs
 - SSRF prevention blocks internal network access
 
 **Source Files:**
-| File | Role |
-|------|------|
-| `server/src/routes/federation.ts` (1170 lines) | All federation API endpoints |
-| `server/src/services/syncService.ts` (~280 lines) | Background pull-sync worker |
-| `server/src/services/feedService.ts` (~50 lines) | Webhook push delivery |
-| `server/src/db/schema/federation.ts` | 5 table definitions |
-| `server/src/lib/remoteUrl.ts` | URL validation, `@zebra/core/server` SSRF-safe `safeOutboundFetch`, & URL rewriting |
-| `shared/types/index.ts` | Shared TypeScript interfaces |
-| `client/src/features/federation/ui/SubscribeDialog.tsx` | Shared category subscribe dialog (HomePage & CategoryDetailPage) |
-| `client/src/pages/admin/ui/SubscriptionManager.tsx` | Subscription management UI |
-| `client/src/pages/admin/ui/SubscriberManager.tsx` | Inbound subscriber UI |
-| `client/src/pages/remote-post-detail/ui/RemotePostDetailPage.tsx` | Remote post viewer |
-| `client/src/pages/remote-post-detail/ui/RemoteCommentList.tsx` | Proxied comments UI (full i18n) |
+
+| File                                                              | Role                                                                                |
+| ----------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `server/src/routes/federation.ts` (1170 lines)                    | All federation API endpoints                                                        |
+| `server/src/services/syncService.ts` (~280 lines)                 | Background pull-sync worker                                                         |
+| `server/src/services/feedService.ts` (~50 lines)                  | Webhook push delivery                                                               |
+| `server/src/db/schema/federation.ts`                              | 5 table definitions                                                                 |
+| `server/src/lib/remoteUrl.ts`                                     | URL validation, `@zebra/core/server` SSRF-safe `safeOutboundFetch`, & URL rewriting |
+| `server/src/lib/webhookAuth.ts`                                   | HMAC-SHA256 webhook signing/verification (`X-Zlog-Timestamp`, `X-Zlog-Signature`)   |
+| `shared/types/index.ts`                                           | Shared TypeScript interfaces                                                        |
+| `client/src/features/federation/ui/SubscribeDialog.tsx`           | Shared category subscribe dialog (HomePage & CategoryDetailPage)                    |
+| `client/src/pages/admin/ui/SubscriptionManager.tsx`               | Subscription management UI                                                          |
+| `client/src/pages/admin/ui/SubscriberManager.tsx`                 | Inbound subscriber UI                                                               |
+| `client/src/pages/remote-post-detail/ui/RemotePostDetailPage.tsx` | Remote post viewer                                                                  |
+| `client/src/pages/remote-post-detail/ui/RemoteCommentList.tsx`    | Proxied comments UI (full i18n)                                                     |
 
 ---
 
@@ -468,30 +470,26 @@ const contentChanged =
 
 ### Webhook Reception (`POST /federation/webhook`)
 
-**Receiver flow (line 360):**
+**Receiver flow (`server/src/services/federation.ts`):**
 
 ```
-Step 1: Validate payload
+Step 1: Validate payload & active subscription
   - Must have: event, post, categoryId, siteUrl
   - validateRemoteUrl(siteUrl, mySiteUrl) — SSRF check
+  - Look up existing remoteBlog, remoteCategory, and active category_subscriptions
+  - Immediately reject (403 ERR_WEBHOOK_UNSUBSCRIBED) if no active subscription exists
 
-Step 2: Find or create remoteBlog
-  - SELECT FROM remote_blogs WHERE site_url = body.siteUrl
-  - If not found:
-    → fetch("{siteUrl}/api/federation/info") with 10s timeout
-    → INSERT remote_blogs with metadata
-    → 502 if info fetch fails
+Step 2: Two-stage backward-compatible authentication
+  - If any active subscription has a stored webhookSecret:
+    → Verify HMAC-SHA256 signature (`X-Zlog-Signature` + `X-Zlog-Timestamp` within 5min replay window)
+    → Reject (401 ERR_WEBHOOK_UNAUTHORIZED) on missing/invalid/expired signature
+  - Else (legacy peer subscribed before HMAC rollout):
+    → Perform live source verification via safeOutboundFetch(`${cleanSiteUrl}/api/federation/posts/${post.id}`)
+    → For publish/update: confirm 200 OK & matching post.id
+    → For delete/unpublish: confirm 404 Not Found
+    → Reject (401 ERR_WEBHOOK_UNAUTHORIZED) if verification fails
 
-Step 3: Find or create remoteCategory
-  - SELECT FROM remote_categories WHERE remote_blog_id = ? AND remote_id = body.categoryId
-  - If not found:
-    → INSERT with name="Unknown", slug="unknown"
-
-Step 4: Resolve local category mapping
-  - SELECT FROM category_subscriptions WHERE remoteCategoryId = ? AND isActive = true
-  - localCatId = subscription?.localCategoryId ?? null
-
-Step 5: Process event
+Step 3: Process event
   - remoteUri = "{siteUrl}/posts/{post.id}"
 
   IF event == "post.published" OR "post.updated":
@@ -500,8 +498,7 @@ Step 5: Process event
     - SELECT existing FROM remote_posts WHERE remote_uri = remoteUri
     - IF exists:
       → UPDATE title, slug, content, excerpt, coverImage, remoteStatus="published",
-        remoteUpdatedAt, fetchedAt
-      → localCategoryId = localCatId ?? existing.localCategoryId (preserve if no active sub)
+        localCategoryId=primarySub.localCategoryId, authorName, remoteUpdatedAt, fetchedAt
     - IF not exists:
       → INSERT new remote_posts record with all fields
       → authorName = remoteBlog.displayName
@@ -510,7 +507,7 @@ Step 5: Process event
     → UPDATE remote_posts SET remoteStatus="deleted", fetchedAt=now
       WHERE remote_uri = remoteUri
 
-Return: { message: "Webhook processed successfully." }
+Return: { success: true }
 ```
 
 ---

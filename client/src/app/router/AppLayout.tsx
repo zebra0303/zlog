@@ -1,6 +1,5 @@
 import { useEffect, useCallback, useRef } from "react";
 import { Outlet, useLocation } from "react-router";
-import DOMPurify from "dompurify";
 import { Header } from "@/widgets/header/ui/Header";
 import { Footer } from "@/widgets/footer/ui/Footer";
 import { Sidebar } from "@/widgets/sidebar/ui/Sidebar";
@@ -21,12 +20,17 @@ async function renderMermaidBlocks() {
 
   const isDark = document.documentElement.classList.contains("dark");
   try {
-    const mermaid = (await import("mermaid")).default;
+    // Dynamically import mermaid and SVG sanitizer only when diagram blocks exist
+    const [{ default: mermaid }, { sanitizeSvg }] = await Promise.all([
+      import("mermaid"),
+      import("@/shared/lib/security/sanitize"),
+    ]);
     mermaid.initialize({
       startOnLoad: false,
       theme: isDark ? "dark" : "default",
-      // Enforce strict security level to prevent XSS in user-authored diagrams
+      // Enforce strict security level and native SVG text labels so DOMPurify SVG profile preserves labels
       securityLevel: "strict",
+      flowchart: { htmlLabels: false },
       fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
     });
 
@@ -50,11 +54,11 @@ async function renderMermaidBlocks() {
       try {
         const id = `mermaid-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
         const { svg } = await mermaid.render(id, decoded || "");
-        // Defense-in-depth SVG sanitization before inserting into DOM
-        block.innerHTML = DOMPurify.sanitize(svg, {
-          USE_PROFILES: { svg: true, svgFilters: true },
-        });
+        // Sanitize via isolated SVG DOMPurify instance so HTML hooks never strip arrow markers
+        block.innerHTML = sanitizeSvg(svg);
         block.setAttribute("data-rendered", "true");
+        block.setAttribute("tabindex", "0");
+        block.setAttribute("role", "button");
       } catch (err) {
         console.error("mermaid render error:", err);
         // On render failure, display the raw code as-is
@@ -80,6 +84,8 @@ export function AppLayout() {
 
   useEffect(() => {
     window.scrollTo(0, 0);
+    // Close any open mermaid fullscreen modal when navigating to a new route
+    document.getElementById("mermaid-modal")?.remove();
   }, [pathname]);
 
   // Apply body background, primary color, and CSS variable overrides from settings
@@ -99,10 +105,11 @@ export function AppLayout() {
     }
 
     const accentColor = settings.accent_color;
+    // Map custom accent color to --color-highlight so --color-accent remains a subtle surface hover tint
     if (accentColor) {
-      document.documentElement.style.setProperty("--color-accent", accentColor);
+      document.documentElement.style.setProperty("--color-highlight", accentColor);
     } else {
-      document.documentElement.style.removeProperty("--color-accent");
+      document.documentElement.style.removeProperty("--color-highlight");
     }
 
     const surfaceColor = isDark ? settings.surface_color_dark : settings.surface_color_light;
@@ -123,7 +130,7 @@ export function AppLayout() {
       document.body.style.background = "";
       document.body.style.backgroundColor = "";
       document.documentElement.style.removeProperty("--color-primary");
-      document.documentElement.style.removeProperty("--color-accent");
+      document.documentElement.style.removeProperty("--color-highlight");
       document.documentElement.style.removeProperty("--color-surface");
       document.documentElement.style.removeProperty("--color-text");
     };
@@ -194,7 +201,8 @@ export function AppLayout() {
 
       const copied = () => {
         btn.dataset.copied = "true";
-        btn.innerHTML = `${CHECK_SVG}<span>Copied!</span>`;
+        const copiedLabel = useI18n.getState().t("share_copied") || "Copied!";
+        btn.innerHTML = `${CHECK_SVG}<span>${copiedLabel}</span>`;
         setTimeout(() => {
           btn.dataset.copied = "";
           btn.innerHTML = COPY_SVG;
@@ -214,36 +222,36 @@ export function AppLayout() {
     };
   }, []);
 
-  // Mermaid diagram click → fullscreen modal
+  // Mermaid diagram click or keyboard activation → fullscreen modal with focus restoration
   useEffect(() => {
+    let triggerEl: HTMLElement | null = null;
     function closeModal() {
       document.getElementById("mermaid-modal")?.remove();
+      triggerEl?.focus();
+      triggerEl = null;
     }
 
-    const handleClick = (e: MouseEvent) => {
-      if (!(e.target instanceof Element)) return;
-      const block = e.target.closest<HTMLElement>(".mermaid-block[data-rendered]");
-      if (!block) return;
-
-      // Ignore if modal is already open
+    function openModalForBlock(block: HTMLElement) {
       if (document.getElementById("mermaid-modal")) return;
-
       const svg = block.querySelector("svg");
       if (!svg) return;
+      triggerEl = block;
 
       const overlay = document.createElement("div");
       overlay.id = "mermaid-modal";
       overlay.className = "mermaid-modal-overlay";
       overlay.setAttribute("role", "dialog");
       overlay.setAttribute("aria-modal", "true");
+      overlay.setAttribute("aria-label", "Mermaid diagram preview");
       overlay.addEventListener("click", (ev) => {
         if (ev.target === overlay) closeModal();
       });
 
       const closeBtn = document.createElement("button");
+      closeBtn.type = "button";
       closeBtn.className = "mermaid-modal-close";
       closeBtn.innerHTML = "&times;";
-      closeBtn.setAttribute("aria-label", "Close");
+      closeBtn.setAttribute("aria-label", useI18n.getState().t("cancel") || "Close");
       closeBtn.addEventListener("click", closeModal);
 
       const content = document.createElement("div");
@@ -271,10 +279,28 @@ export function AppLayout() {
       overlay.appendChild(content);
       document.body.appendChild(overlay);
       closeBtn.focus();
+    }
+
+    const handleClick = (e: MouseEvent) => {
+      if (!(e.target instanceof Element)) return;
+      const block = e.target.closest<HTMLElement>(".mermaid-block[data-rendered]");
+      if (block) openModalForBlock(block);
     };
 
     const handleKeydown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") closeModal();
+      if (e.key === "Escape") {
+        closeModal();
+        return;
+      }
+      if (
+        (e.key === "Enter" || e.key === " ") &&
+        e.target instanceof HTMLElement &&
+        e.target.classList.contains("mermaid-block") &&
+        e.target.hasAttribute("data-rendered")
+      ) {
+        e.preventDefault();
+        openModalForBlock(e.target);
+      }
     };
 
     document.addEventListener("click", handleClick);
@@ -295,11 +321,11 @@ export function AppLayout() {
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-[200] focus:rounded-lg focus:bg-[var(--color-primary)] focus:px-4 focus:py-2 focus:text-white focus:shadow-lg"
       >
-        Skip to main content
+        {t("skip_to_main") || "Skip to main content"}
       </a>
       <Header />
       <div className="mx-auto flex w-full max-w-6xl flex-1 gap-10 px-4 py-8">
-        <main id="main-content" className="min-w-0 flex-1">
+        <main id="main-content" tabIndex={-1} className="min-w-0 flex-1 outline-none">
           <Outlet />
         </main>
         {!hideSidebar && (

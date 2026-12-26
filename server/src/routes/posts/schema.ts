@@ -13,7 +13,9 @@ const PostSchema = z.object({
   categoryId: z.string().nullable(),
   title: z.string(),
   slug: z.string(),
-  content: z.string(),
+  // Omitted in list responses to reduce payload and improve LCP; present in detail responses
+  content: z.string().optional(),
+  readingTime: z.number().optional(),
   excerpt: z.string().nullable().optional(),
   coverImage: z.string().nullable().optional(),
   coverImageWidth: z.number().nullable().optional(),
@@ -21,6 +23,7 @@ const PostSchema = z.object({
   status: z.enum(["draft", "published", "deleted"]),
   viewCount: z.number().default(0),
   commentCount: z.number().default(0),
+  likeCount: z.number().default(0),
   createdAt: z.string(),
   updatedAt: z.string(),
   deletedAt: z.string().nullable().optional(),

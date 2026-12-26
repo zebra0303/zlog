@@ -1,17 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { User, Upload, Trash2, Plus, Save, KeyRound, Eye, Edit3 } from "lucide-react";
-import {
-  Button,
-  Input,
-  Textarea,
-  Card,
-  CardContent,
-  SEOHead,
-  DefaultAvatar,
-  MarkdownToolbar,
-} from "@/shared/ui";
-import { api } from "@/shared/api/client";
+import { Button, Input, Textarea, Card, CardContent, DefaultAvatar } from "@/shared/ui";
+import { MarkdownToolbar } from "@/shared/ui/MarkdownToolbar";
+import { SEOHead } from "@/features/site-settings/ui/SEOHead";
+import { useSiteSettingsStore } from "@/features/site-settings/model/store";
+import { api, queryClient } from "@/shared/api/client";
+import { queryKeys } from "@/shared/api/queryKeys";
 import { useAuthStore } from "@/features/auth/model/store";
 import { sanitizeHtml } from "@/shared/lib/security/sanitize";
 import { parseMarkdown } from "@/shared/lib/markdown/parser";
@@ -22,6 +17,7 @@ import type { ProfileWithStats, UpdateProfileRequest } from "@zlog/shared";
 
 export default function SettingsPage() {
   const { isAuthenticated, isLoading: authLoading } = useAuthStore();
+  const { fetchSettings: refreshSiteSettings } = useSiteSettingsStore();
   const navigate = useNavigate();
   const { t } = useI18n();
   const [form, setForm] = useState<UpdateProfileRequest>({});
@@ -147,6 +143,7 @@ export default function SettingsPage() {
     try {
       const r = await api.upload<{ avatarUrl: string }>("/profile/avatar", fd);
       setAvatarPreview(r.avatarUrl);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.profile.all });
       setMessage({ text: t("settings_saved"), type: "success" });
     } catch (err) {
       setMessage({ text: getErrorMessage(err, t("upload_failed")), type: "error" });
@@ -159,6 +156,9 @@ export default function SettingsPage() {
     try {
       await api.put("/profile", form);
       await api.put("/profile/social-links", { links: socialLinks.filter((l) => l.url.trim()) });
+      // Refresh Header/Sidebar profile & site settings caches immediately
+      void queryClient.invalidateQueries({ queryKey: queryKeys.profile.all });
+      await refreshSiteSettings();
       setMessage({ text: t("settings_saved"), type: "success" });
     } catch {
       setMessage({ text: t("admin_save_failed"), type: "error" });
@@ -268,10 +268,10 @@ export default function SettingsPage() {
                 <input
                   type="file"
                   accept="image/*"
-                  className="hidden"
+                  className="peer sr-only"
                   onChange={handleAvatarUpload}
                 />
-                <span className="inline-flex items-center gap-1 rounded-lg border border-[var(--color-border)] px-3 py-2 text-sm text-[var(--color-text)] hover:bg-[var(--color-background)]">
+                <span className="inline-flex items-center gap-1 rounded-lg border border-[var(--color-border)] px-3 py-2 text-sm text-[var(--color-text)] peer-focus-visible:ring-2 peer-focus-visible:ring-[var(--color-primary)] hover:bg-[var(--color-background)]">
                   <Upload className="h-4 w-4" />
                   {t("settings_avatar_upload")}
                 </span>
@@ -284,6 +284,7 @@ export default function SettingsPage() {
                     try {
                       await api.delete("/profile/avatar");
                       setAvatarPreview(null);
+                      void queryClient.invalidateQueries({ queryKey: queryKeys.profile.all });
                     } catch {
                       setMessage({ text: t("request_failed"), type: "error" });
                     }
@@ -380,6 +381,7 @@ export default function SettingsPage() {
               </label>
               <div className="flex rounded-lg border border-[var(--color-border)]">
                 <button
+                  type="button"
                   onClick={() => {
                     setAboutPreviewMode(false);
                   }}
@@ -389,6 +391,7 @@ export default function SettingsPage() {
                   {t("settings_about_edit")}
                 </button>
                 <button
+                  type="button"
                   onClick={async () => {
                     setAboutHtml(await parseMarkdown(form.aboutMe ?? ""));
                     setAboutPreviewMode(true);
@@ -509,8 +512,10 @@ export default function SettingsPage() {
                   className="w-32"
                 />
                 <Button
+                  type="button"
                   variant="ghost"
                   size="icon"
+                  aria-label={t("delete")}
                   onClick={() => {
                     setSocialLinks((p) => p.filter((_, j) => j !== i));
                   }}

@@ -5,15 +5,8 @@ import { useQuery } from "@tanstack/react-query";
 import { PostCard } from "@/entities/post/ui/PostCard";
 import { CategoryBadge } from "@/entities/category/ui/CategoryBadge";
 import { SubscribeDialog } from "@/features/federation/ui/SubscribeDialog";
-import {
-  Input,
-  Button,
-  Pagination,
-  SEOHead,
-  Skeleton,
-  OfflineFallback,
-  ZlogLogo,
-} from "@/shared/ui";
+import { SEOHead } from "@/features/site-settings/ui/SEOHead";
+import { Input, Button, Pagination, Skeleton, OfflineFallback, ZlogLogo } from "@/shared/ui";
 import { api } from "@/shared/api/client";
 import { useCategories } from "@/shared/api/queries";
 import { queryKeys } from "@/shared/api/queryKeys";
@@ -31,7 +24,7 @@ export default function HomePage() {
   const [showSubscribe, setShowSubscribe] = useState(false);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const navigate = useNavigate();
-  const { lazy_load_images } = useSiteSettingsStore((s) => s.settings);
+  const { lazy_load_images, blog_title } = useSiteSettingsStore((s) => s.settings);
   const { t } = useI18n();
 
   // Queries — useCategories shared hook deduplicates with Sidebar
@@ -116,6 +109,8 @@ export default function HomePage() {
             : undefined
         }
       />
+      {/* Ensure every page exposes a semantic h1 landmark for WCAG 2.1 */}
+      <h1 className="sr-only">{selectedCategory?.name ?? blog_title ?? "zlog"}</h1>
       {/* Mobile: select box */}
       <div className="mb-4 flex items-center gap-2 md:hidden">
         <div className="relative flex-1">
@@ -221,6 +216,7 @@ export default function HomePage() {
               handleSearchChange(e.target.value);
             }}
             placeholder={t("home_search_placeholder")}
+            aria-label={t("home_search_placeholder")}
             className="pr-8 pl-9"
           />
           {searchInput && (

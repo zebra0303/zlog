@@ -118,6 +118,7 @@ export function CommentForm({
             <div className="grid gap-2 sm:grid-cols-3">
               <Input
                 placeholder={t("comment_name_placeholder")}
+                aria-label={t("comment_name_placeholder")}
                 value={anonName}
                 onChange={(e) => {
                   setAnonName(e.target.value);
@@ -126,6 +127,7 @@ export function CommentForm({
               />
               <Input
                 placeholder={t("comment_email_placeholder")}
+                aria-label={t("comment_email_placeholder")}
                 type="email"
                 value={anonEmail}
                 onChange={(e) => {
@@ -134,6 +136,7 @@ export function CommentForm({
               />
               <Input
                 placeholder={t("comment_password_placeholder")}
+                aria-label={t("comment_password_placeholder")}
                 type="password"
                 value={anonPassword}
                 onChange={(e) => {
@@ -161,7 +164,7 @@ export function CommentForm({
           />
           {/* Character counter for comment length feedback */}
           <div className="text-right text-xs text-[var(--color-text-secondary)]">
-            <span className={content.length > 1800 ? "text-[var(--color-accent)]" : ""}>
+            <span className={content.length > 1800 ? "text-[var(--color-highlight)]" : ""}>
               {content.length}
             </span>
             /2000

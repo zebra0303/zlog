@@ -43,8 +43,9 @@ export function getSiteSettings(): Record<string, string> {
 
 // Font CDN URLs — must stay in sync with client/src/shared/lib/fonts/index.ts
 const FONT_CDN_MAP: Record<string, string> = {
+  // Use dynamic-subset CSS for faster LCP instead of downloading the full CJK font payload
   pretendard:
-    "https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable.min.css",
+    "https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css",
   "nanum-square-neo": "https://cdn.jsdelivr.net/gh/moonspam/NanumSquareNeo@1.0/nanumsquareneo.css",
   "noto-sans-kr":
     "https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@300;400;500;700&display=swap",
@@ -105,18 +106,19 @@ function buildCategoryMeta(
   canonicalBase: string,
 ): SsrMeta {
   const catDesc = cat.description ?? seoDesc;
+  const encodedCatSlug = encodeURIComponent(cat.slug);
   return {
     title: `${blogTitle} - ${cat.name}`,
     description: catDesc,
     image: toAbsoluteUrl(seoImage, canonicalBase),
-    canonicalUrl: `${canonicalBase}/category/${cat.slug}`,
+    canonicalUrl: `${canonicalBase}/category/${encodedCatSlug}`,
     ogType: "website",
     jsonLd: {
       "@context": "https://schema.org",
       "@type": "CollectionPage",
       name: cat.name,
       ...(catDesc && { description: catDesc }),
-      url: `${canonicalBase}/category/${cat.slug}`,
+      url: `${canonicalBase}/category/${encodedCatSlug}`,
       isPartOf: { "@type": "WebSite", name: blogTitle, url: canonicalBase },
     },
   };
@@ -166,13 +168,21 @@ function buildPageMeta(
         .innerJoin(schema.tags, eq(schema.postTags.tagId, schema.tags.id))
         .where(eq(schema.postTags.postId, post.id))
         .all();
+      const ownerRecord = db
+        .select({ displayName: schema.owner.displayName })
+        .from(schema.owner)
+        .limit(1)
+        .get();
+      const authorName = ownerRecord?.displayName ?? blogTitle;
+      const encodedPostSlug = encodeURIComponent(post.slug);
+      const postCanonical = `${canonicalBase}/posts/${encodedPostSlug}`;
       const postDesc = post.excerpt ?? seoDesc;
       const postImage = toAbsoluteUrl(post.coverImage ?? seoImage, canonicalBase);
       return {
         title: `${blogTitle} - ${post.title}`,
         description: postDesc,
         image: postImage,
-        canonicalUrl: `${canonicalBase}/posts/${post.slug}`,
+        canonicalUrl: postCanonical,
         ogType: "article",
         jsonLd: {
           "@context": "https://schema.org",
@@ -182,13 +192,13 @@ function buildPageMeta(
           ...(postImage && { image: postImage }),
           datePublished: post.createdAt,
           dateModified: post.updatedAt,
-          author: { "@type": "Person", name: blogTitle, url: `${canonicalBase}/profile` },
+          author: { "@type": "Person", name: authorName, url: `${canonicalBase}/profile` },
           publisher: {
             "@type": "Organization",
             name: blogTitle,
             logo: { "@type": "ImageObject", url: `${canonicalBase}/favicons/favicon.svg` },
           },
-          mainEntityOfPage: { "@type": "WebPage", "@id": `${canonicalBase}/posts/${post.slug}` },
+          mainEntityOfPage: { "@type": "WebPage", "@id": postCanonical },
           ...(category && { articleSection: category.name }),
           ...(tagRows.length > 0 && { keywords: tagRows.map((t) => t.name) }),
         },
@@ -221,10 +231,11 @@ function buildPageMeta(
   }
 
   if (pathname === "/") {
+    const absoluteSeoImage = toAbsoluteUrl(seoImage, canonicalBase);
     return {
       title: blogTitle,
       description: seoDesc,
-      image: toAbsoluteUrl(seoImage, canonicalBase),
+      image: absoluteSeoImage,
       canonicalUrl: canonicalBase,
       ogType: "website",
       jsonLd: {
@@ -233,7 +244,7 @@ function buildPageMeta(
         name: blogTitle,
         url: canonicalBase,
         ...(seoDesc && { description: seoDesc }),
-        ...(seoImage && { image: seoImage }),
+        ...(absoluteSeoImage && { image: absoluteSeoImage }),
         potentialAction: {
           "@type": "SearchAction",
           target: {
@@ -271,10 +282,11 @@ export function handleSsr(
 
   // Preload font CSS to break JS→API→font dependency chain
   // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-  const fontCdn = FONT_CDN_MAP[settings.font_family ?? ""];
-  // Preload + stylesheet for font CSS: eliminates JS→API→font waterfall
+  const fontKey = settings.font_family ?? "";
+  const fontCdn = FONT_CDN_MAP[fontKey];
+  // Match client id="font-{key}" so client applyFont() never injects a duplicate stylesheet
   const fontPreload = fontCdn
-    ? `\n    <link rel="preload" as="style" href="${escapeHtml(fontCdn)}" crossorigin />\n    <link rel="stylesheet" href="${escapeHtml(fontCdn)}" crossorigin />`
+    ? `\n    <link rel="preload" as="style" href="${escapeHtml(fontCdn)}" crossorigin />\n    <link rel="stylesheet" id="font-${escapeHtml(fontKey)}" href="${escapeHtml(fontCdn)}" crossorigin />`
     : "";
 
   return indexHtmlTemplate.replace("<!--SSR_META-->", buildSsrTags(meta) + fontPreload);

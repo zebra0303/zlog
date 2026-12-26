@@ -1,14 +1,20 @@
 # ZLOG — Comprehensive Architecture & Codebase Report
 
-**Date:** 2026-11-21
+**Date:** 2026-12-26
 **Scope:** Full-depth analysis of the entire zlog codebase
 
-> **2026-11-21 Architecture & Security Update:**
+> **2026-12-26 Refactoring, Security Hardening & Package Upgrade:**
 >
-> - Upgraded to **@zebra/core@0.2.0** (`resolveJwtSecret`, `isPrivateOrReservedIp`, `safeFetch`, shared UI components, `ErrorBoundary`, `ApiClient`) with `.npmrc` configured for npm 12 Git dependency compatibility.
-> - Hardened server security: enforced admin auth on `/api/federation/local-subscribe` & `/local-unsubscribe`, added signed HttpOnly `zlog_commenter_token` cookie to prevent SSO commenter spoofing, stripped `authorEmail` PII from public comments, hid `notification_slack_webhook` from unauthenticated `GET /settings` and restricted it to Slack webhook URLs, and added JSON-LD `</script>` escaping + percent-encoded Korean slug SSR support.
-> - Improved frontend architecture, accessibility, and Core Web Vitals: added `RequireAuth` route guard, shared `SubscribeDialog`, decomposed `ThemeColorSection`, strengthened `sanitizeHtml` (iframe allowlist + dangerous CSS filtering), fixed `Footer` CLS via fixed-height sentinel, awaited `checkAuth()` before `recordVisit()`, and localized `RemoteCommentList`.
-> - Expanded tests to **28 test files / 294 tests** (server 249 + client 45); Lighthouse Performance reached **97** (CLS **0.052**, TBT **20ms**, FCP **0.9s**, LCP **2.6s**).
+> - Upgraded to **@zebra/core@0.3.0** and latest stable packages (`react 19.3.1`, `hono 4.13.28`, `vite 7.3.8`, `vitest 5.1.2`, `jsdom 31.3.0`, `dompurify 3.5.2`, `mermaid 13.0.0`, `better-sqlite3 13.2.0`, `sharp 0.35.6`, `tailwindcss 4.3.5`, `react-helmet-async 3.2.0`, `react-router 7.18.8`) with `0` npm audit vulnerabilities.
+> - **Server security & correctness**:
+>   - Two-stage backward-compatible federation webhook authentication (`webhookAuth.ts` HMAC-SHA256 + `X-Zlog-Timestamp`/`X-Zlog-Signature` replay window + active-subscription gating + live-source verification fallback for legacy peers).
+>   - Added `tokenVersion` revocation on admin credential updates & logout (`POST /api/auth/logout`), sliding session renewal on `authMiddleware`, and `Cache-Control: private, no-store` on admin-enriched responses.
+>   - Split wildcard federation CORS strictly to public peer-to-peer endpoints (`except(!isPublicFederationPath)`), added JSON 404 for unknown `/api/*` routes, unified `TRUST_PROXY`-aware client IP resolution (`lib/clientIp.ts`), unthrottled public `GET` comments while throttling `PUT`/`DELETE` comments & analytics, and protected secret categories from leaking in public profile stats / federation endpoints.
+>   - Fixed combined-feed SQL parameter binding (`localParams`/`remoteParams`), omitted heavy post `content` from list payloads while returning server-computed `readingTime`, validated avatar uploads via `sharp` metadata + `limitInputPixels`, switched `geoip-lite` to lazy loading (`lib/geoip.ts`), set SQLite `busy_timeout`, and fixed Docker WAL backup via SQLite `.backup`.
+> - **Client performance, FSD, security & UX**:
+>   - Made `HomePage` eager in router, dynamically loaded `sanitizeSvg` alongside `mermaid` (`htmlLabels: false`), added `react-dom/client` to `react-vendor` and split `query-vendor`, cutting entry `index.js` down to **175.76 kB** (gzip **53.15 kB**; all chunks well under 500 kB).
+>   - Hardened `sanitizeHtml` with a CSS property allowlist and isolated `sanitizeSvg` DOMPurify instance; blocked `javascript:` URLs in `PostCard`/`RemotePostDetailPage`; moved `SEOHead` to `features/site-settings/ui/SEOHead.tsx`; replaced custom `ErrorBoundary` with `@zebra/core/client`; fixed Service Worker API caching (`CLEAR_API_CACHE`, anchored regexes, excluded admin/auth endpoints) and added `autoFocus`, Redo shortcuts, keyboard Mermaid modal, and mobile Escape/click-outside close.
+> - Expanded tests to **31 test files / 314 tests** (server 22 files / 259 tests + client 9 files / 55 tests).
 
 ---
 
@@ -20,8 +26,8 @@
 - **Version:** 1.0.0 (Private)
 - **Architecture:** npm workspaces monorepo (3 workspaces: client, server, shared)
 - **Tech Stack:** React 19 + Vite 7 + TypeScript 5.9 (Frontend) | Hono 4 + SQLite + Drizzle ORM (Backend)
-- **Shared Library:** `@zebra/core@0.2.0` (`@zebra/core`, `@zebra/core/client`, `@zebra/core/server`)
-- **Tests:** 28 test suites / 294 tests (server 249 + client 45)
+- **Shared Library:** `@zebra/core@0.3.0` (`@zebra/core`, `@zebra/core/client`, `@zebra/core/server`)
+- **Tests:** 31 test suites / 314 tests (server 22 suites / 259 tests + client 9 suites / 55 tests)
 
 ---
 
@@ -196,31 +202,33 @@ github, twitter, instagram, linkedin, youtube, facebook, threads, mastodon, blue
 #### Federation (`/api/federation`) — 15+ endpoints
 
 **Public Endpoints (other blogs call these):**
-| Method | Path | Description |
-|--------|------|-------------|
-| GET | /info | Blog metadata (siteUrl, displayName, blogTitle, avatarUrl) |
-| GET | /categories | Public categories for remote discovery |
-| GET | /categories/:id/posts | Posts feed with `since` param for delta sync |
-| GET | /posts/:id | Single post with absolute URLs |
-| POST | /posts/:id/view | Record federated view |
-| POST | /subscribe | Remote blog subscribes to our category |
-| POST | /unsubscribe | Remote blog unsubscribes |
-| POST | /webhook | Receive push events (post.published/updated/deleted) |
+
+| Method | Path                  | Description                                                |
+| ------ | --------------------- | ---------------------------------------------------------- |
+| GET    | /info                 | Blog metadata (siteUrl, displayName, blogTitle, avatarUrl) |
+| GET    | /categories           | Public categories for remote discovery                     |
+| GET    | /categories/:id/posts | Posts feed with `since` param for delta sync               |
+| GET    | /posts/:id            | Single post with absolute URLs                             |
+| POST   | /posts/:id/view       | Record federated view                                      |
+| POST   | /subscribe            | Remote blog subscribes to our category                     |
+| POST   | /unsubscribe          | Remote blog unsubscribes                                   |
+| POST   | /webhook              | Receive push events (post.published/updated/deleted)       |
 
 **Admin Endpoints (local blog owner):**
-| Method | Path | Description |
-|--------|------|-------------|
-| POST | /local-subscribe | Subscribe to remote blog category |
-| POST | /local-unsubscribe | Unsubscribe from remote |
-| GET | /subscriptions | List all subscriptions with stats |
-| POST | /subscriptions/:id/sync | Manual pull-sync |
-| PUT | /subscriptions/:id/toggle | Toggle active/inactive |
-| DELETE | /subscriptions/:id | Delete subscription |
-| GET | /remote-categories?url= | Discover remote blog categories |
-| GET | /remote-posts/:id | Federated post detail with live verification |
-| GET | /remote-posts/:id/comments | Proxy comments from remote blog |
-| GET | /subscribers | Inbound subscriber list |
-| DELETE | /subscribers/:id | Remove subscriber |
+
+| Method | Path                       | Description                                  |
+| ------ | -------------------------- | -------------------------------------------- |
+| POST   | /local-subscribe           | Subscribe to remote blog category            |
+| POST   | /local-unsubscribe         | Unsubscribe from remote                      |
+| GET    | /subscriptions             | List all subscriptions with stats            |
+| POST   | /subscriptions/:id/sync    | Manual pull-sync                             |
+| PUT    | /subscriptions/:id/toggle  | Toggle active/inactive                       |
+| DELETE | /subscriptions/:id         | Delete subscription                          |
+| GET    | /remote-categories?url=    | Discover remote blog categories              |
+| GET    | /remote-posts/:id          | Federated post detail with live verification |
+| GET    | /remote-posts/:id/comments | Proxy comments from remote blog              |
+| GET    | /subscribers               | Inbound subscriber list                      |
+| DELETE | /subscribers/:id           | Remove subscriber                            |
 
 #### OAuth (`/api/oauth`) — 6 endpoints
 
@@ -533,10 +541,13 @@ Unified.js pipeline (lazy-loaded):
 **Chunk Splitting:**
 
 ```
-react-vendor: react, react-dom, react-router (~99KB)
-ui-vendor: lucide-react, @radix-ui/* (~18KB)
-markdown-vendor: remark-*, rehype-* (~284KB)
-emoji-picker-react: dynamic import only (~309KB, NOT modulepreloaded)
+react-vendor: react, react-dom, react-dom/client, react-router (~316KB)
+query-vendor: @tanstack/react-query, zustand (~37KB)
+ui-vendor: lucide-react (~17KB)
+markdown-vendor: remark-*, rehype-* (~298KB)
+index (app shell + eager HomePage): ~176KB (gzip ~53KB)
+sanitize (DOMPurify): lazy-loaded (~35KB)
+emoji-picker-react: dynamic import only (~335KB, NOT modulepreloaded)
 mermaid: external (CDN via importmap)
 ```
 
@@ -671,14 +682,14 @@ mermaid: external (CDN via importmap)
 
 ## 9. Performance & Optimization
 
-### Current Core Web Vitals (2026-11-21, `.ai-vitals.md`)
+### Current Core Web Vitals (2026-12-26, `.ai-vitals.md`)
 
 | Metric            | Value | Target |
 | ----------------- | ----- | ------ |
-| Performance Score | 97    | 95+    |
-| LCP               | 2.6s  | <2.5s  |
+| Performance Score | 98    | 95+    |
+| LCP               | 2.1s  | <2.5s  |
 | CLS               | 0.052 | <0.1   |
-| TBT               | 20ms  | <200ms |
+| TBT               | 70ms  | <200ms |
 | FCP               | 0.9s  | <1.8s  |
 
 ### Optimization Strategies
@@ -706,18 +717,18 @@ mermaid: external (CDN via importmap)
 
 ## 10. Testing Structure
 
-Total: **28 test files / 294 tests** (server 249 + client 45)
+Total: **31 test files / 314 tests** (server 259 + client 55)
 
-### Server Tests (`server/src/__tests__/`) — 249 tests
+### Server Tests (`server/src/__tests__/`) — 259 tests
 
 - Vitest with in-memory SQLite
 - Test helpers: DB fixtures, mock auth
-- Coverage: auth, posts, comments (SSO cookie & PII stripping), categories, federation (admin auth & SSRF), analytics, upload, SSR (JSON-LD & Korean slugs), OAuth, settings (Slack webhook protection), templates
+- Coverage: auth (tokenVersion revocation & logout), posts (combined feed SQL binding & readingTime), comments (SSO cookie & PII stripping), categories, federation (admin auth, HMAC webhook auth, legacy live verification & SSRF), analytics (lazy geoip), upload, SSR (JSON-LD & Korean slugs), OAuth, settings (Slack webhook protection & sharp avatar verification), templates
 
-### Client Tests (`client/src/*/__tests__/`) — 45 tests
+### Client Tests (`client/src/*/__tests__/`) — 55 tests
 
 - Vitest + jsdom + @testing-library/react
-- Coverage: Button, Badge, ConfirmModal, RequireAuth, markdown parser & sanitizeHtml, useUndoRedo, editor shortcuts, API client
+- Coverage: RequireAuth, PostCard (readingTime & javascript: URL protection), RemotePostDetailPage (XSS URL sanitization), markdown parser, sanitizeHtml/sanitizeSvg isolation, useUndoRedo, editor shortcuts, API client, theme tokens
 
 ### Coverage
 

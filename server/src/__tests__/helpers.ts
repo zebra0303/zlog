@@ -160,9 +160,9 @@ export function createTestRemotePost(
       .values({
         id: rcId,
         remoteBlogId,
-        remoteId: "remote-cat-1",
+        remoteId: `remote-cat-${rcId}`,
         name: "Remote Category",
-        slug: "remote-category",
+        slug: `remote-category-${rcId}`,
         createdAt: now,
       })
       .run();

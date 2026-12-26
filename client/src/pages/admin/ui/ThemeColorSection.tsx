@@ -1,4 +1,5 @@
-import { Input, ColorPicker, ToggleSwitch } from "@/shared/ui";
+import { Input, ToggleSwitch } from "@/shared/ui";
+import { ColorPicker } from "@/shared/ui/ColorPicker";
 import { useI18n } from "@/shared/i18n";
 import { ImageUploadInput } from "./ImageUploadInput";
 

@@ -13,7 +13,8 @@ interface SEOHeadProps {
   tags?: string[];
 }
 
-// JSON-LD is injected server-side via SSR, so the client only manages meta tags
+// Placed in features/site-settings (FSD compliant) because it reads useSiteSettingsStore.
+// JSON-LD is injected server-side via SSR, so the client only manages meta tags.
 export function SEOHead({
   title,
   description,

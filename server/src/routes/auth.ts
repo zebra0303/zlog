@@ -1,21 +1,17 @@
 import { Hono } from "hono";
-import { setCookie, deleteCookie } from "hono/cookie";
+import { deleteCookie } from "hono/cookie";
 import { db, analyticsDb } from "../db/index.js";
 import * as schema from "../db/schema.js";
 import { eq, and, gte, lt } from "drizzle-orm";
-import { verifyPassword } from "../lib/password.js";
-import { createToken, authMiddleware } from "../middleware/auth.js";
+import { hashPassword, verifyPassword } from "../lib/password.js";
+import { createToken, authMiddleware, setAuthCookie } from "../middleware/auth.js";
 import { generateId } from "../lib/uuid.js";
+import { getClientIp } from "../lib/clientIp.js";
 import type { AppVariables } from "../types/env.js";
 
-function getClientIp(c: { req: { header: (name: string) => string | undefined } }): string {
-  const forwarded = c.req.header("x-forwarded-for");
-  if (forwarded) {
-    const first = forwarded.split(",")[0];
-    return first ? first.trim() : "unknown";
-  }
-  return c.req.header("x-real-ip") ?? "unknown";
-}
+// Precomputed dummy scrypt hash used to equalize login response timing when email is not found
+const DUMMY_SCRYPT_HASH = hashPassword("zlog-dummy-timing-equalizer-secret");
+const MAX_PASSWORD_LENGTH = 128;
 
 function getLockoutSeconds(failCount: number): number {
   if (failCount >= 20) return 900; // 15 minutes
@@ -27,13 +23,19 @@ function getLockoutSeconds(failCount: number): number {
 const auth = new Hono<{ Variables: AppVariables }>();
 
 auth.post("/login", async (c) => {
-  const body = await c.req.json<{ email: string; password: string }>();
-  const { email, password } = body;
+  const body = await c.req.json<{ email?: unknown; password?: unknown }>().catch(() => null);
+  const email = body?.email;
+  const password = body?.password;
 
-  if (!email || !password) {
+  if (typeof email !== "string" || typeof password !== "string" || !email.trim() || !password) {
     return c.json({ error: "Email and password are required." }, 400);
   }
+  // Cap password length to prevent CPU DoS via scrypt on multi-MB inputs
+  if (password.length > MAX_PASSWORD_LENGTH) {
+    return c.json({ error: "Password exceeds maximum length." }, 400);
+  }
 
+  const normalizedEmail = email.trim();
   const ip = getClientIp(c);
   const now = new Date();
 
@@ -84,15 +86,21 @@ auth.post("/login", async (c) => {
     }
   }
 
-  const ownerRecord = db.select().from(schema.owner).where(eq(schema.owner.email, email)).get();
+  const ownerRecord = db
+    .select()
+    .from(schema.owner)
+    .where(eq(schema.owner.email, normalizedEmail))
+    .get();
 
   if (!ownerRecord) {
+    // Perform dummy scrypt verification so unknown-email timing matches wrong-password timing
+    verifyPassword(password, DUMMY_SCRYPT_HASH);
     analyticsDb
       .insert(schema.failedLogins)
       .values({
         id: generateId(),
         ipAddress: ip,
-        attemptedEmail: email,
+        attemptedEmail: normalizedEmail,
         attemptedAt: now.toISOString(),
       })
       .run();
@@ -106,24 +114,26 @@ auth.post("/login", async (c) => {
       .values({
         id: generateId(),
         ipAddress: ip,
-        attemptedEmail: email,
+        attemptedEmail: normalizedEmail,
         attemptedAt: now.toISOString(),
       })
       .run();
     return c.json({ error: "Invalid email or password." }, 401);
   }
 
+  // Automatically upgrade legacy SHA-512 password hashes to scrypt on successful login
+  if (!ownerRecord.passwordHash.startsWith("scrypt:")) {
+    db.update(schema.owner)
+      .set({ passwordHash: hashPassword(password), updatedAt: now.toISOString() })
+      .where(eq(schema.owner.id, ownerRecord.id))
+      .run();
+  }
+
   // Successful login: clear all failure records for this IP
   analyticsDb.delete(schema.failedLogins).where(eq(schema.failedLogins.ipAddress, ip)).run();
 
-  const token = await createToken(ownerRecord.id);
-  setCookie(c, "zlog_token", token, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "Lax",
-    maxAge: 7 * 24 * 60 * 60, // 7 days
-    path: "/",
-  });
+  const token = await createToken(ownerRecord.id, ownerRecord.tokenVersion);
+  setAuthCookie(c, token);
 
   const { passwordHash: _, ...ownerData } = ownerRecord;
   return c.json({ owner: ownerData });
@@ -134,22 +144,9 @@ auth.post("/logout", (c) => {
   return c.json({ success: true });
 });
 
-auth.get("/me", authMiddleware, async (c) => {
+auth.get("/me", authMiddleware, (c) => {
   const ownerRecord = c.get("owner");
   const { passwordHash: _, ...ownerData } = ownerRecord;
-
-  // Sliding session: issue a fresh token if the current one is older than 24h
-  if (c.get("shouldRefreshToken")) {
-    const newToken = await createToken(ownerRecord.id);
-    setCookie(c, "zlog_token", newToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "Lax",
-      maxAge: 7 * 24 * 60 * 60, // 7 days
-      path: "/",
-    });
-  }
-
   return c.json(ownerData);
 });
 

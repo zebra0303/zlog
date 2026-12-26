@@ -3,14 +3,17 @@ import * as schema from "../db/schema.js";
 import { generateId } from "../lib/uuid.js";
 import { hashPassword } from "../lib/password.js";
 import { eq, isNull, and, isNotNull, or } from "drizzle-orm";
+import crypto from "node:crypto";
 import path from "node:path";
 import sharp from "sharp";
 import { safeOutboundFetch } from "../lib/remoteUrl.js";
 
+const SHARP_LIMIT_INPUT_PIXELS = 25_000_000;
+
 /**
  * On first run: create tables + admin account + default settings
  */
-export async function bootstrap() {
+export function bootstrap() {
   initAnalyticsDb();
 
   sqlite.exec(`
@@ -32,6 +35,7 @@ export async function bootstrap() {
       avatar_size_bytes INTEGER,
       blog_title TEXT,
       blog_description TEXT,
+      token_version INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
@@ -77,6 +81,7 @@ export async function bootstrap() {
     CREATE INDEX IF NOT EXISTS idx_posts_category ON posts(category_id);
     CREATE INDEX IF NOT EXISTS idx_posts_created ON posts(created_at);
     CREATE INDEX IF NOT EXISTS idx_posts_status_created ON posts(status, created_at);
+    CREATE INDEX IF NOT EXISTS idx_posts_cat_status_created ON posts(category_id, status, created_at);
 
     CREATE TABLE IF NOT EXISTS tags (
       id TEXT PRIMARY KEY,
@@ -154,6 +159,7 @@ export async function bootstrap() {
       remote_category_id TEXT NOT NULL REFERENCES remote_categories(id) ON DELETE CASCADE,
       is_active INTEGER NOT NULL DEFAULT 1,
       last_synced_at TEXT,
+      webhook_secret TEXT,
       created_at TEXT NOT NULL,
       UNIQUE(local_category_id, remote_category_id)
     );
@@ -185,6 +191,7 @@ export async function bootstrap() {
       subscriber_url TEXT NOT NULL,
       callback_url TEXT NOT NULL,
       is_active INTEGER NOT NULL DEFAULT 1,
+      webhook_secret TEXT,
       created_at TEXT NOT NULL,
       UNIQUE(category_id, subscriber_url)
     );
@@ -202,14 +209,6 @@ export async function bootstrap() {
       UNIQUE(provider, provider_id)
     );
 
-    CREATE TABLE IF NOT EXISTS failed_logins (
-      id TEXT PRIMARY KEY,
-      ip_address TEXT NOT NULL,
-      attempted_email TEXT,
-      attempted_at TEXT NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS idx_failed_logins_ip ON failed_logins(ip_address, attempted_at);
-
     CREATE TABLE IF NOT EXISTS site_settings (
       id TEXT PRIMARY KEY,
       key TEXT UNIQUE NOT NULL,
@@ -225,39 +224,14 @@ export async function bootstrap() {
       updated_at TEXT NOT NULL
     );
 
-    CREATE TABLE IF NOT EXISTS post_access_logs (
-      id TEXT PRIMARY KEY,
-      post_id TEXT NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
-      ip TEXT,
-      country TEXT,
-      referer TEXT,
-      user_agent TEXT,
-      os TEXT,
-      browser TEXT,
-      created_at TEXT NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS idx_post_access_logs_post ON post_access_logs(post_id);
-
-    CREATE TABLE IF NOT EXISTS visitor_logs (
-      id TEXT PRIMARY KEY,
-      ip TEXT,
-      country TEXT,
-      user_agent TEXT,
-      os TEXT,
-      browser TEXT,
-      referer TEXT,
-      visited_at TEXT NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS idx_visitor_logs_date ON visitor_logs(visited_at);
-
-    -- Cleanup unused tables
+    -- Cleanup unused tables (analytics tables live exclusively in analytics.db)
     DROP TABLE IF EXISTS daily_visitor_counts;
   `);
 
   // ============ New indexes (migration) ============
   sqlite.exec(`
-    CREATE INDEX IF NOT EXISTS idx_failed_logins_attempted ON failed_logins(attempted_at);
     CREATE INDEX IF NOT EXISTS idx_remote_categories_blog ON remote_categories(remote_blog_id);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_remote_categories_blog_remote ON remote_categories(remote_blog_id, remote_id);
     CREATE INDEX IF NOT EXISTS idx_comment_likes_comment ON comment_likes(comment_id);
   `);
 
@@ -290,43 +264,24 @@ export async function bootstrap() {
     END;
   `);
 
-  // Add commenter_id column to comments table (migration)
-  try {
-    sqlite.exec(
-      "ALTER TABLE comments ADD COLUMN commenter_id TEXT REFERENCES commenters(id) ON DELETE SET NULL",
-    );
-  } catch {
-    // Ignore if already exists
-  }
-
-  // Add password column to comments table (migration)
-  try {
-    sqlite.exec("ALTER TABLE comments ADD COLUMN password TEXT");
-  } catch {
-    // Ignore if already exists
-  }
-
-  // Add country column to post_access_logs table (migration)
-  try {
-    sqlite.exec("ALTER TABLE post_access_logs ADD COLUMN country TEXT");
-  } catch {
-    // Ignore if already exists
-  }
-
-  // Add cover_image_width/height columns to posts table (migration)
-  try {
-    sqlite.exec("ALTER TABLE posts ADD COLUMN cover_image_width INTEGER");
-    sqlite.exec("ALTER TABLE posts ADD COLUMN cover_image_height INTEGER");
-  } catch {
-    // Ignore if already exists
-  }
-
-  // Add cover_image_width/height columns to remote_posts table (migration)
-  try {
-    sqlite.exec("ALTER TABLE remote_posts ADD COLUMN cover_image_width INTEGER");
-    sqlite.exec("ALTER TABLE remote_posts ADD COLUMN cover_image_height INTEGER");
-  } catch {
-    // Ignore if already exists
+  // Separate ALTER TABLE migrations so an existing column does not skip subsequent additions
+  const columnMigrations = [
+    "ALTER TABLE comments ADD COLUMN commenter_id TEXT REFERENCES commenters(id) ON DELETE SET NULL",
+    "ALTER TABLE comments ADD COLUMN password TEXT",
+    "ALTER TABLE posts ADD COLUMN cover_image_width INTEGER",
+    "ALTER TABLE posts ADD COLUMN cover_image_height INTEGER",
+    "ALTER TABLE remote_posts ADD COLUMN cover_image_width INTEGER",
+    "ALTER TABLE remote_posts ADD COLUMN cover_image_height INTEGER",
+    "ALTER TABLE owner ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE category_subscriptions ADD COLUMN webhook_secret TEXT",
+    "ALTER TABLE subscribers ADD COLUMN webhook_secret TEXT",
+  ];
+  for (const sqlStmt of columnMigrations) {
+    try {
+      sqlite.exec(sqlStmt);
+    } catch {
+      // Ignore if column already exists
+    }
   }
 
   // Create admin account if none exists
@@ -336,7 +291,8 @@ export async function bootstrap() {
     const email = process.env.ADMIN_EMAIL ?? "admin@example.com";
     let password = process.env.ADMIN_PASSWORD;
     if (!password) {
-      password = generateId();
+      // Use CSPRNG bytes rather than timestamp-based UUIDv7 for generated initial credentials
+      password = crypto.randomBytes(24).toString("base64url");
       console.warn(`\n⚠️  ADMIN_PASSWORD not set. Generated temporary password: ${password}\n`);
     }
     const displayName = process.env.ADMIN_DISPLAY_NAME ?? "Blog Owner";
@@ -414,16 +370,14 @@ export async function bootstrap() {
     }
   }
 
-  // Auto-repair missing image dimensions for existing posts
-  await autoRepairPostImageDimensions();
-
   console.log("✅ Database bootstrap complete");
 }
 
 /**
  * Scan all posts with coverImage but no dimensions, and update them.
+ * Exported so server startup can run this non-blocking after listening.
  */
-async function autoRepairPostImageDimensions() {
+export async function autoRepairPostImageDimensions() {
   // 1. Repair local posts
   const staleLocalPosts = db
     .select({
@@ -452,7 +406,9 @@ async function autoRepairPostImageDimensions() {
       const filePath = resolveContainedUpload(post.coverImage);
       if (!filePath) continue;
       try {
-        const metadata = await sharp(filePath).metadata();
+        const metadata = await sharp(filePath, {
+          limitInputPixels: SHARP_LIMIT_INPUT_PIXELS,
+        }).metadata();
         if (metadata.width && metadata.height) {
           db.update(schema.posts)
             .set({ coverImageWidth: metadata.width, coverImageHeight: metadata.height })
@@ -489,7 +445,9 @@ async function autoRepairPostImageDimensions() {
         if (post.coverImage.startsWith("/uploads/")) {
           const filePath = resolveContainedUpload(post.coverImage);
           if (filePath) {
-            metadata = await sharp(filePath).metadata();
+            metadata = await sharp(filePath, {
+              limitInputPixels: SHARP_LIMIT_INPUT_PIXELS,
+            }).metadata();
           }
         } else if (post.coverImage.startsWith("http")) {
           // Use SSRF-validated outbound fetch when probing remote cover images
@@ -498,7 +456,9 @@ async function autoRepairPostImageDimensions() {
           });
           if (res.ok) {
             const buffer = Buffer.from(await res.arrayBuffer());
-            metadata = await sharp(buffer).metadata();
+            metadata = await sharp(buffer, {
+              limitInputPixels: SHARP_LIMIT_INPUT_PIXELS,
+            }).metadata();
           }
         }
 

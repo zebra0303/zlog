@@ -6,13 +6,13 @@ import {
   Card,
   CardContent,
   DefaultAvatar,
-  SEOHead,
   Skeleton,
   LazyImage,
   useToast,
   OfflineFallback,
   NotFoundFallback,
 } from "@/shared/ui";
+import { SEOHead } from "@/features/site-settings/ui/SEOHead";
 import { sanitizeHtml } from "@/shared/lib/security/sanitize";
 import { api } from "@/shared/api/client";
 import { formatDate } from "@/shared/lib/formatDate";
@@ -46,6 +46,20 @@ interface RemotePost {
   } | null;
 }
 
+// Restrict external hrefs strictly to http/https to prevent javascript: URI XSS from remote blogs
+function toSafeHttpUrl(rawUrl: string | null | undefined): string | null {
+  if (!rawUrl) return null;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.href;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export default function RemotePostDetailPage() {
   const { id } = useParams<{ id: string }>();
   const { t } = useI18n();
@@ -60,27 +74,37 @@ export default function RemotePostDetailPage() {
 
   useEffect(() => {
     if (!id) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect
+    const controller = new AbortController();
+    const isAborted = () => controller.signal.aborted;
+    // Reset stale error and post state on route param change
+    setError(null);
+    setPost(null);
+    setHtmlContent("");
     setIsLoading(true);
     void api
       .get<RemotePost>(`/federation/remote-posts/${id}`)
       .then(async (data) => {
+        if (isAborted()) return;
         // If the original has been deleted
         if (data.remoteStatus === "deleted") {
-          showToast(t("remote_post_deleted_alert"), "info");
+          showToast(useI18n.getState().t("remote_post_deleted_alert"), "info");
           void navigate("/");
           return;
         }
         setPost(data);
-        setHtmlContent(await parseMarkdown(data.content));
+        const parsed = await parseMarkdown(data.content);
+        if (isAborted()) return;
+        setHtmlContent(parsed);
         setIsLoading(false);
 
-        // Record visit to the original blog
-        if (data.remoteUri && data.remoteBlog) {
+        // Record visit to the original blog only for validated http/https origins
+        const safeSiteUrl = toSafeHttpUrl(data.remoteBlog?.siteUrl);
+        if (data.remoteUri && safeSiteUrl) {
           const uriParts = data.remoteUri.split("/posts/");
           const originalPostId = uriParts.length > 1 ? uriParts[uriParts.length - 1] : null;
-          if (originalPostId) {
-            void fetch(`${data.remoteBlog.siteUrl}/api/federation/posts/${originalPostId}/view`, {
+          if (originalPostId && /^[a-zA-Z0-9_-]+$/.test(originalPostId)) {
+            const origin = safeSiteUrl.replace(/\/+$/, "");
+            void fetch(`${origin}/api/federation/posts/${originalPostId}/view`, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
@@ -92,18 +116,24 @@ export default function RemotePostDetailPage() {
         }
       })
       .catch((err: unknown) => {
+        if (isAborted()) return;
         setError(getErrorMessage(err, "Failed to load remote post"));
         setIsLoading(false);
       });
-  }, [id, navigate, t, showToast]);
+    return () => {
+      controller.abort();
+    };
+    // Exclude i18n `t` so language switch never refetches or re-counts federated views
+  }, [id, navigate, showToast]);
 
-  if (isLoading)
+  if (isLoading) {
     return (
       <div className="flex flex-col gap-4">
         <Skeleton className="h-10 w-3/4" />
         <Skeleton className="h-64 w-full" />
       </div>
     );
+  }
 
   if (error || !post) {
     if (error === "Offline") {
@@ -111,6 +141,9 @@ export default function RemotePostDetailPage() {
     }
     return <NotFoundFallback title={t("post_not_found")} message={error ?? undefined} />;
   }
+
+  const safeRemoteUri = toSafeHttpUrl(post.remoteUri);
+  const safeRemoteSiteUrl = toSafeHttpUrl(post.remoteBlog?.siteUrl);
 
   return (
     <article className="min-w-0 overflow-x-hidden">
@@ -152,9 +185,9 @@ export default function RemotePostDetailPage() {
                 {formatDate(post.remoteCreatedAt)}
               </span>
             </div>
-            {post.remoteUri && (
+            {safeRemoteUri && (
               <a
-                href={post.remoteUri}
+                href={safeRemoteUri}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="mt-2 inline-flex items-center gap-1 text-sm text-[var(--color-primary)] hover:underline"
@@ -167,9 +200,9 @@ export default function RemotePostDetailPage() {
           </div>
 
           {/* Original blog profile */}
-          {post.remoteBlog && (
+          {post.remoteBlog && safeRemoteSiteUrl && (
             <a
-              href={post.remoteBlog.siteUrl}
+              href={safeRemoteSiteUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="order-1 flex shrink-0 items-center gap-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-3 transition-colors hover:bg-[var(--color-background)] sm:order-2 sm:max-w-[220px]"
@@ -179,6 +212,8 @@ export default function RemotePostDetailPage() {
                 <img
                   src={post.remoteBlog.avatarUrl}
                   alt={post.remoteBlog.displayName ?? ""}
+                  width={48}
+                  height={48}
                   className="h-12 w-12 shrink-0 rounded-full object-cover"
                 />
               ) : (

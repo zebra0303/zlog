@@ -5,7 +5,7 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { cors } from "hono/cors";
 import { except } from "hono/combine";
 import { serveStatic } from "@hono/node-server/serve-static";
-import { apiReference } from "@scalar/hono-api-reference";
+import { Scalar } from "@scalar/hono-api-reference";
 import { errorHandler } from "../middleware/errorHandler.js";
 import { rateLimit } from "../middleware/rateLimit.js";
 import auth from "../routes/auth.js";
@@ -30,18 +30,33 @@ const CLIENT_DIST = path.resolve(PROJECT_ROOT, "client/dist");
 
 const getEnv = (key: string, defaultVal = "") => process.env[key] ?? defaultVal;
 
+// Identify public peer-to-peer federation routes vs admin-authenticated federation management routes
+const PUBLIC_FEDERATION_PATTERNS = [
+  /^\/api\/federation\/info$/,
+  /^\/api\/federation\/categories$/,
+  /^\/api\/federation\/categories\/[^/]+\/posts$/,
+  /^\/api\/federation\/posts\/[^/]+$/,
+  /^\/api\/federation\/posts\/[^/]+\/view$/,
+  /^\/api\/federation\/subscribe$/,
+  /^\/api\/federation\/unsubscribe$/,
+  /^\/api\/federation\/webhook$/,
+];
+
+function isPublicFederationPath(pathname: string): boolean {
+  return PUBLIC_FEDERATION_PATTERNS.some((pattern) => pattern.test(pathname));
+}
+
 export function createApp() {
   const app = new OpenAPIHono();
 
-  // Security headers (before CORS, skip CSP/X-Frame-Options for federation)
+  // Security headers (before CORS, skip CSP/X-Frame-Options for public federation endpoints)
   app.use("*", async (c, next) => {
     await next();
     c.header("X-Content-Type-Options", "nosniff");
     c.header("Referrer-Policy", "strict-origin-when-cross-origin");
     c.header("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
 
-    const isFederation = c.req.path.startsWith("/api/federation/");
-    if (!isFederation) {
+    if (!isPublicFederationPath(c.req.path)) {
       c.header("X-Frame-Options", "SAMEORIGIN");
       c.header(
         "Content-Security-Policy",
@@ -55,11 +70,11 @@ export function createApp() {
     }
   });
 
-  // Apply global CORS except on /api/federation/* so cross-origin federation keeps origin: "*"
+  // Apply credentialed site CORS to all routes EXCEPT public peer-to-peer federation endpoints
   app.use(
     "*",
     except(
-      "/api/federation/*",
+      (c) => isPublicFederationPath(c.req.path),
       cors({
         origin: getEnv("SITE_URL", "http://localhost:5173"),
         allowMethods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
@@ -69,14 +84,22 @@ export function createApp() {
     ),
   );
 
+  // Public peer-to-peer federation endpoints allow wildcard cross-origin GET/POST only
   app.use(
     "/api/federation/*",
-    cors({
-      origin: "*",
-      // Only allow methods actually used by federation endpoints
-      allowMethods: ["GET", "POST", "OPTIONS"],
-      allowHeaders: ["Content-Type", "Authorization", "X-Zlog-Subscriber-Url"],
-    }),
+    except(
+      (c) => !isPublicFederationPath(c.req.path),
+      cors({
+        origin: "*",
+        allowMethods: ["GET", "POST", "OPTIONS"],
+        allowHeaders: [
+          "Content-Type",
+          "X-Zlog-Subscriber-Url",
+          "X-Zlog-Signature",
+          "X-Zlog-Timestamp",
+        ],
+      }),
+    ),
   );
 
   app.use("/uploads/*", serveStatic({ root: "./" }));
@@ -151,16 +174,23 @@ export function createApp() {
 
   app.get("/sw.js", serveStatic({ root: CLIENT_DIST, path: "sw.js" }));
 
-  // Rate limiting per endpoint pattern
-  app.use("/api/auth/login", rateLimit("auth-login", { max: 5, windowMs: 60_000 }));
-  app.use(
+  // Rate limiting per endpoint & HTTP method so read endpoints (GET comments) are never throttled by write limits
+  app.post("/api/auth/login", rateLimit("auth-login", { max: 5, windowMs: 60_000 }));
+  app.post(
     "/api/posts/:postId/comments",
     rateLimit("comments-create", { max: 10, windowMs: 60_000 }),
   );
-  app.use("/api/comments/:id/like", rateLimit("comment-like", { max: 30, windowMs: 60_000 }));
-  app.use("/api/posts/:id/like", rateLimit("post-like", { max: 30, windowMs: 60_000 }));
-  app.use("/api/federation/webhook", rateLimit("fed-webhook", { max: 60, windowMs: 60_000 }));
-  app.use("/api/federation/subscribe", rateLimit("fed-subscribe", { max: 10, windowMs: 60_000 }));
+  app.put("/api/comments/:id", rateLimit("comments-mutate", { max: 20, windowMs: 60_000 }));
+  app.delete("/api/comments/:id", rateLimit("comments-mutate", { max: 20, windowMs: 60_000 }));
+  app.post("/api/comments/:id/like", rateLimit("comment-like", { max: 30, windowMs: 60_000 }));
+  app.post("/api/posts/:id/like", rateLimit("post-like", { max: 30, windowMs: 60_000 }));
+  app.post("/api/analytics/visit", rateLimit("analytics-visit", { max: 30, windowMs: 60_000 }));
+  app.post("/api/federation/webhook", rateLimit("fed-webhook", { max: 60, windowMs: 60_000 }));
+  app.post("/api/federation/subscribe", rateLimit("fed-subscribe", { max: 10, windowMs: 60_000 }));
+  app.post(
+    "/api/federation/posts/:id/view",
+    rateLimit("fed-post-view", { max: 60, windowMs: 60_000 }),
+  );
   app.use("/api/upload/*", rateLimit("upload", { max: 20, windowMs: 60_000 }));
 
   // Mount Routes
@@ -251,21 +281,15 @@ Sitemap: ${siteUrl}/sitemap.xml`);
       },
     });
 
-    app.get(
-      "/reference",
-      // eslint-disable-next-line @typescript-eslint/no-deprecated, @typescript-eslint/no-unsafe-argument
-      apiReference({
-        spec: {
-          url: "/doc",
-        },
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      } as any),
-    );
+    app.get("/reference", Scalar({ url: "/doc" }));
   }
 
-  // SSR Fallback (Must be last)
+  // SSR Fallback (Must be last; skip /api/* so unmatched API routes fall through to JSON 404 handler)
   let indexHtmlTemplate = "";
-  app.get("*", (c) => {
+  app.get("*", async (c, next) => {
+    if (c.req.path === "/api" || c.req.path.startsWith("/api/")) {
+      return next();
+    }
     if (!indexHtmlTemplate) {
       const filePath = path.join(CLIENT_DIST, "index.html");
       if (!fs.existsSync(filePath)) {
@@ -287,7 +311,7 @@ Sitemap: ${siteUrl}/sitemap.xml`);
 
   app.notFound((c) => {
     // If it's an API request, return JSON
-    if (c.req.path.startsWith("/api/")) {
+    if (c.req.path === "/api" || c.req.path.startsWith("/api/")) {
       return c.json({ success: false, error: { code: "NOT_FOUND", message: "Not Found" } }, 404);
     }
     // Otherwise let the SSR handler pick it up (though wildcard handles it usually)

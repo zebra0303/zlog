@@ -520,6 +520,59 @@ describe("Posts API", () => {
       expect(data.items[0]?.isRemote).toBe(false);
     });
 
+    it("should filter combined feed by BOTH category and search without SQL param interleaving", async () => {
+      const cat1 = createTestCategory({ name: "Engineering", slug: "eng" });
+      const cat2 = createTestCategory({ name: "Design", slug: "design" });
+      createTestPost({
+        title: "React Architecture",
+        slug: "react-arch",
+        status: "published",
+        categoryId: cat1.id,
+      });
+      createTestPost({
+        title: "React UI Kit",
+        slug: "react-ui",
+        status: "published",
+        categoryId: cat2.id,
+      });
+      const rb = createTestRemoteBlog();
+      createTestRemotePost(rb.id, cat1.id, {
+        title: "Remote React Notes",
+        remoteUri: "https://remote.example.com/posts/react-notes",
+      });
+      createTestRemotePost(rb.id, cat2.id, {
+        title: "Remote React Colors",
+        remoteUri: "https://remote.example.com/posts/react-colors",
+      });
+
+      const res = await app.request("/api/posts?category=eng&search=React");
+      expect(res.status).toBe(200);
+      const data = (await res.json()) as {
+        items: { title: string; readingTime?: number; content?: string }[];
+        total: number;
+      };
+      expect(data.total).toBe(2);
+      expect(data.items.map((i) => i.title).sort()).toEqual([
+        "React Architecture",
+        "Remote React Notes",
+      ]);
+      // List responses should include precomputed readingTime and omit heavy full content
+      for (const item of data.items) {
+        expect(typeof item.readingTime).toBe("number");
+        expect(item.readingTime).toBeGreaterThanOrEqual(1);
+        expect(item.content).toBeUndefined();
+      }
+    });
+
+    it("should return empty list when category slug does not exist", async () => {
+      createTestPost({ title: "Visible Post", slug: "visible-post", status: "published" });
+      const res = await app.request("/api/posts?category=non-existent-category");
+      expect(res.status).toBe(200);
+      const data = (await res.json()) as { items: unknown[]; total: number };
+      expect(data.total).toBe(0);
+      expect(data.items).toEqual([]);
+    });
+
     it("should include remoteBlog info in remote post items", async () => {
       const cat = createTestCategory({ name: "Info", slug: "info" });
       const rb = createTestRemoteBlog({ displayName: "Cool Blog", blogTitle: "Cool Title" });

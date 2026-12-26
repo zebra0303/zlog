@@ -47,11 +47,11 @@ export function ImageUploadInput({
           }}
           className="flex-1 text-xs"
         />
-        <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--color-border)] px-2 py-1.5 text-xs text-[var(--color-text)] hover:bg-[var(--color-background)]">
+        <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--color-border)] px-2 py-1.5 text-xs text-[var(--color-text)] focus-within:ring-2 focus-within:ring-[var(--color-primary)] hover:bg-[var(--color-background)]">
           <input
             type="file"
             accept="image/*"
-            className="hidden"
+            className="sr-only"
             onChange={handleFileUpload}
             disabled={uploading}
           />
@@ -64,6 +64,7 @@ export function ImageUploadInput({
         </label>
         {value && (
           <button
+            type="button"
             onClick={() => {
               onChange("");
             }}

@@ -1,6 +1,7 @@
 import { useNavigate } from "react-router";
+import { Helmet } from "react-helmet-async";
 import { useI18n } from "@/shared/i18n";
-import { Button, ZlogLogo, SEOHead } from "@/shared/ui";
+import { Button, ZlogLogo } from "@/shared/ui";
 import { ArrowLeft } from "lucide-react";
 
 interface Props {
@@ -14,7 +15,9 @@ export function NotFoundFallback({ title, message }: Props) {
 
   return (
     <div className="flex min-h-[60vh] flex-col items-center justify-center gap-6 p-4">
-      <SEOHead title={title ?? t("not_found_title")} />
+      <Helmet>
+        <title>{title ?? t("not_found_title")}</title>
+      </Helmet>
 
       <div className="relative mb-4 h-48 w-48 drop-shadow-lg md:h-64 md:w-64">
         <img

@@ -5,7 +5,8 @@ import * as schema from "../db/schema.js";
 import { eq, and, sql, inArray, isNull, asc, desc } from "drizzle-orm";
 import { generateId } from "../lib/uuid.js";
 import { hashPassword, verifyPassword } from "../lib/password.js";
-import { verifyToken, verifyCommenterToken } from "../middleware/auth.js";
+import { resolveValidAdmin, verifyCommenterToken } from "../middleware/auth.js";
+import { sendSafeSlackWebhook } from "../lib/slack.js";
 import { getT } from "../lib/i18n/index.js";
 
 const commentsRoute = new Hono();
@@ -96,29 +97,13 @@ async function sendSlackNotification(
     postUrl ? `🔗 ${postUrl}` : "",
   ].filter(Boolean);
 
-  try {
-    const parsed = new URL(webhookUrl);
-    if (parsed.protocol !== "https:" || parsed.hostname !== "hooks.slack.com") {
-      return;
-    }
-  } catch {
-    return;
-  }
-
-  await fetch(webhookUrl, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text: lines.join("\n") }),
-    signal: AbortSignal.timeout(10000),
-  });
+  // Send Slack notification through SSRF-hardened Slack helper
+  await sendSafeSlackWebhook(webhookUrl, { text: lines.join("\n") }).catch(() => null);
 }
 
-/** Check if the user is an admin from JWT token (optional) */
+/** Check if the user is a valid authenticated admin (enforces tokenVersion) */
 async function isAdmin(c: Context): Promise<boolean> {
-  const token = getCookie(c, "zlog_token");
-  if (!token) return false;
-  const ownerId = await verifyToken(token);
-  return !!ownerId;
+  return Boolean(await resolveValidAdmin(c));
 }
 
 /** Resolve authenticated OAuth commenter ID from signed HttpOnly cookie */
@@ -180,7 +165,9 @@ commentsRoute.get("/posts/:postId/comments", async (c) => {
   }
   const visitorId = c.req.query("visitorId") ?? "";
   const pageStr = c.req.query("page");
-  const page = pageStr ? Math.max(1, parseInt(pageStr, 10)) : 1;
+  // Guard against NaN / negative page numbers to prevent SQL OFFSET NaN errors
+  const parsedPage = pageStr ? parseInt(pageStr, 10) : 1;
+  const page = Number.isFinite(parsedPage) && parsedPage >= 1 ? parsedPage : 1;
 
   const perPageSetting = db
     .select()
@@ -359,6 +346,23 @@ commentsRoute.post("/posts/:postId/comments", async (c) => {
   }
 
   if (body.parentId) {
+    // Verify parent comment exists, belongs to the same post, and is not soft-deleted
+    const parent = db
+      .select({
+        id: schema.comments.id,
+        postId: schema.comments.postId,
+        deletedAt: schema.comments.deletedAt,
+      })
+      .from(schema.comments)
+      .where(eq(schema.comments.id, body.parentId))
+      .get();
+    if (!parent) {
+      return c.json({ error: "Parent comment not found." }, 404);
+    }
+    if (parent.postId !== postId || parent.deletedAt) {
+      return c.json({ error: "Parent comment not found." }, 404);
+    }
+
     // Batch depth check: single recursive CTE query instead of N+1 loop
     const stmt = sqlite.prepare(`
       WITH RECURSIVE ancestors(id, parent_id, lvl) AS (
@@ -525,10 +529,20 @@ commentsRoute.delete("/comments/:id", async (c) => {
 // ==================== POST like ====================
 commentsRoute.post("/comments/:id/like", async (c) => {
   const commentId = c.req.param("id");
-  const body = await c.req.json<{ visitorId: string }>();
+  const body = await c.req.json<{ visitorId?: string }>().catch(() => null);
 
-  if (!body.visitorId) {
+  if (!body?.visitorId) {
     return c.json({ error: "visitorId is required." }, 400);
+  }
+
+  // Ensure target comment exists and is not deleted before recording like
+  const targetComment = db
+    .select({ id: schema.comments.id, deletedAt: schema.comments.deletedAt })
+    .from(schema.comments)
+    .where(eq(schema.comments.id, commentId))
+    .get();
+  if (!targetComment || targetComment.deletedAt) {
+    return c.json({ error: "Comment not found." }, 404);
   }
 
   const existing = db

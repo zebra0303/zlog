@@ -114,11 +114,14 @@ export interface SubscribeRequest {
   categoryId: string;
   subscriberUrl: string;
   callbackUrl: string;
+  // Optional shared secret for HMAC-SHA256 webhook signature verification
+  webhookSecret?: string;
 }
 
 export interface UnsubscribeRequest {
   categoryId: string;
   subscriberUrl: string;
+  webhookSecret?: string;
 }
 
 export interface ProfileWithStats extends PublicOwner {

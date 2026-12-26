@@ -3,8 +3,9 @@ import { AppLayout } from "./AppLayout";
 import { RequireAuth } from "./RequireAuth";
 import { lazy, Suspense } from "react";
 import { Skeleton } from "@/shared/ui";
+// Eagerly bundle HomePage (7KB) to eliminate an extra critical-path chunk waterfall on initial LCP
+import HomePage from "@/pages/home/ui/HomePage";
 
-const HomePage = lazy(() => import("@/pages/home/ui/HomePage"));
 const PostDetailPage = lazy(() => import("@/pages/post-detail/ui/PostDetailPage"));
 const PostEditorPage = lazy(() => import("@/pages/post-editor/ui/PostEditorPage"));
 const ProfilePage = lazy(() => import("@/pages/profile/ui/ProfilePage"));
@@ -45,7 +46,7 @@ export const router = createBrowserRouter([
     path: "/",
     element: <AppLayout />,
     children: [
-      { index: true, element: withSuspense(HomePage) },
+      { index: true, element: <HomePage /> },
       { path: "posts/:slug", element: withSuspense(PostDetailPage) },
       { path: "remote-posts/:id", element: withSuspense(RemotePostDetailPage) },
       { path: "write", element: withAuth(PostEditorPage) },

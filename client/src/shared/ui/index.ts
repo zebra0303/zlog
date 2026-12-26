@@ -19,10 +19,9 @@ export {
   ToastContainer,
 } from "@zebra/core/client";
 
-export * from "./ColorPicker";
+// Heavy editor/theme components (MarkdownToolbar, ColorPicker) are intentionally excluded
+// from this barrel so the main entry bundle stays lean for LCP. Import them directly.
 export * from "./DefaultAvatar";
-export * from "./MarkdownToolbar";
-export * from "./SEOHead";
 export * from "./ZlogLogo";
 export * from "./useToast";
 export * from "./useConfirm";

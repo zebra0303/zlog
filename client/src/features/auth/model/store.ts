@@ -11,6 +11,12 @@ interface AuthState {
   checkAuth: () => Promise<void>;
 }
 
+function clearServiceWorkerApiCache() {
+  if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+    navigator.serviceWorker.controller?.postMessage({ type: "CLEAR_API_CACHE" });
+  }
+}
+
 export const useAuthStore = create<AuthState>((set) => ({
   owner: null,
   isAuthenticated: false,
@@ -25,6 +31,7 @@ export const useAuthStore = create<AuthState>((set) => ({
     } catch {
       // Ignore errors on logout
     }
+    clearServiceWorkerApiCache();
     set({ owner: null, isAuthenticated: false });
 
     if (!options?.silent) {

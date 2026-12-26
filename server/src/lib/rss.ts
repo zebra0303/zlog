@@ -33,12 +33,14 @@ function buildRssXml(
   }[],
 ): string {
   const rssItems = items.map((item) => {
-    const link = `${siteUrl}/posts/${item.slug}`;
+    // Percent-encode slugs (e.g. Korean) and XML-escape all URLs to guarantee valid RSS XML
+    const link = `${siteUrl}/posts/${encodeURIComponent(item.slug)}`;
+    const escapedLink = escapeXml(link);
     const desc = item.excerpt ?? stripMarkdown(item.content).slice(0, 300);
     return `    <item>
       <title>${escapeXml(item.title)}</title>
-      <link>${link}</link>
-      <guid isPermaLink="true">${link}</guid>
+      <link>${escapedLink}</link>
+      <guid isPermaLink="true">${escapedLink}</guid>
       <description>${escapeXml(desc)}</description>
       <pubDate>${toRfc822(item.createdAt)}</pubDate>${item.categoryName ? `\n      <category>${escapeXml(item.categoryName)}</category>` : ""}
     </item>`;
@@ -48,11 +50,11 @@ function buildRssXml(
 <rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
   <channel>
     <title>${escapeXml(channelTitle)}</title>
-    <link>${channelLink}</link>
+    <link>${escapeXml(channelLink)}</link>
     <description>${escapeXml(channelDesc)}</description>
     <language>en</language>
     <lastBuildDate>${toRfc822(new Date().toISOString())}</lastBuildDate>
-    <atom:link href="${selfUrl}" rel="self" type="application/rss+xml"/>
+    <atom:link href="${escapeXml(selfUrl)}" rel="self" type="application/rss+xml"/>
 ${rssItems.join("\n")}
   </channel>
 </rss>`;
@@ -128,15 +130,16 @@ export function getCategoryRssFeed(
   // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
   const seoDesc = settings.seo_description ?? "";
   const catDesc = (category.description ?? "").trim();
+  const encodedCatSlug = encodeURIComponent(category.slug);
   const channelTitle = `${blogTitle} - ${category.name}`;
-  const channelLink = `${siteUrl}/category/${category.slug}`;
+  const channelLink = `${siteUrl}/category/${encodedCatSlug}`;
 
   return buildRssXml(
     siteUrl,
     channelTitle,
     catDesc.length > 0 ? catDesc : seoDesc,
     channelLink,
-    `${siteUrl}/category/${category.slug}/rss.xml`,
+    `${siteUrl}/category/${encodedCatSlug}/rss.xml`,
     posts.map((p) => ({ ...p, categoryName: category.name })),
   );
 }

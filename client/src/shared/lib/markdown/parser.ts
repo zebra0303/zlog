@@ -84,7 +84,8 @@ function getProcessor() {
 }
 
 export async function parseMarkdown(markdown: string): Promise<string> {
-  let processed = markdown;
+  // Normalize CRLF line endings so mermaid fences and callout blocks parse identically across OSes
+  let processed = markdown.replace(/\r\n?/g, "\n");
 
   // Extract mermaid code blocks as placeholders (excluded from Prettier/highlight)
   // HTML comments are stripped by rehype-sanitize, so use plain text markers
@@ -226,8 +227,8 @@ export async function parseMarkdown(markdown: string): Promise<string> {
   const result = await processor.process(processed);
   let html = String(result);
 
-  // Add language label + copy button header to code blocks
-  html = html.replace(/<pre><code class="hljs language-(\w+)">/g, (_match, lang: string) => {
+  // Add language label + copy button header to code blocks (supports c++, c#, objective-c, etc.)
+  html = html.replace(/<pre><code class="hljs language-([\w+#.-]+)">/g, (_match, lang: string) => {
     const displayLang = lang.toLowerCase();
     return `<div class="code-block-wrapper"><div class="code-block-header"><span class="code-block-lang">${displayLang}</span><button type="button" class="code-block-copy" aria-label="Copy code"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></div><pre><code class="hljs language-${lang}">`;
   });
@@ -236,10 +237,14 @@ export async function parseMarkdown(markdown: string): Promise<string> {
   // Append </div> after </code></pre> for <pre> wrapped in code-block-wrapper
   html = html.replace(/(<div class="code-block-wrapper">[\s\S]*?<\/code><\/pre>)/g, "$1</div>");
 
-  // Add target="_blank" to all links so they open in a new tab
-  html = html.replace(/<a\s+(href="[^"]*")/g, '<a target="_blank" rel="noopener noreferrer" $1');
+  // Open only external http(s) links in a new tab; keep internal #anchors and relative routes in-tab
+  html = html.replace(
+    /<a\s+(href="https?:\/\/[^"]*")/g,
+    '<a target="_blank" rel="noopener noreferrer" $1',
+  );
 
-  // Add slugified id attributes to h2/h3 for TOC anchors
+  // Add unique slugified id attributes to h2/h3 for TOC anchors (deduplicate repeated headings)
+  const headingSlugCounts = new Map<string, number>();
   html = html.replace(/<(h[23])>(.*?)<\/\1>/g, (_match, tag: string, content: string) => {
     // Strip HTML tags iteratively to handle incomplete/nested tags safely
     let text = content;
@@ -249,12 +254,16 @@ export async function parseMarkdown(markdown: string): Promise<string> {
       text = text.replace(/<[^>]*>/g, "");
     }
     text = text.trim();
-    const slug = text
-      .toLowerCase()
-      .replace(/[^\w\s가-힣-]/g, "")
-      .replace(/\s+/g, "-")
-      .replace(/-+/g, "-");
-    return `<${tag} id="${slug}">${content}</${tag}>`;
+    const baseSlug =
+      text
+        .toLowerCase()
+        .replace(/[^\w\s가-힣-]/g, "")
+        .replace(/\s+/g, "-")
+        .replace(/-+/g, "-") || "section";
+    const count = headingSlugCounts.get(baseSlug) ?? 0;
+    headingSlugCounts.set(baseSlug, count + 1);
+    const uniqueSlug = count === 0 ? baseSlug : `${baseSlug}-${count + 1}`;
+    return `<${tag} id="${uniqueSlug}">${content}</${tag}>`;
   });
 
   // Replace mermaid placeholders with rendering divs

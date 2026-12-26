@@ -16,6 +16,9 @@ interface ProcessedImage {
   format: "webp";
 }
 
+// Cap decoded pixel dimensions to defend against decompression bombs
+const SHARP_LIMIT_INPUT_PIXELS = 25_000_000;
+
 export async function processUploadedImage(buffer: Buffer): Promise<ProcessedImage> {
   const id = generateId();
   const filename = `${id}.webp`;
@@ -27,11 +30,15 @@ export async function processUploadedImage(buffer: Buffer): Promise<ProcessedIma
   // - Maintain aspect ratio
   // - Quality 80%
   // Auto-orient EXIF metadata before resizing and converting to WebP
-  const metadata = await sharp(buffer).rotate().metadata();
+  const metadata = await sharp(buffer, { limitInputPixels: SHARP_LIMIT_INPUT_PIXELS })
+    .rotate()
+    .metadata();
   const width = metadata.width;
 
   // If image is very large, resize it
-  let pipeline = sharp(buffer).rotate().webp({ quality: 80 });
+  let pipeline = sharp(buffer, { limitInputPixels: SHARP_LIMIT_INPUT_PIXELS })
+    .rotate()
+    .webp({ quality: 80 });
 
   if (width > 1920) {
     pipeline = pipeline.resize({ width: 1920, withoutEnlargement: true });
@@ -40,7 +47,9 @@ export async function processUploadedImage(buffer: Buffer): Promise<ProcessedIma
   await pipeline.toFile(filepath);
 
   // Get final dimensions
-  const finalMetadata = await sharp(filepath).metadata();
+  const finalMetadata = await sharp(filepath, {
+    limitInputPixels: SHARP_LIMIT_INPUT_PIXELS,
+  }).metadata();
 
   return {
     url: `/uploads/images/${filename}`,
@@ -48,25 +57,6 @@ export async function processUploadedImage(buffer: Buffer): Promise<ProcessedIma
     height: finalMetadata.height,
     format: "webp",
   };
-}
-export async function generateThumbnail(
-  buffer: Buffer,
-  originalId: string,
-): Promise<string | null> {
-  try {
-    const filename = `${originalId}_thumb.webp`;
-    const filepath = path.join(UPLOADS_DIR, filename);
-
-    await sharp(buffer)
-      .resize({ width: 400, height: 400, fit: "cover" }) // Square thumbnail
-      .webp({ quality: 70 })
-      .toFile(filepath);
-
-    return `/uploads/images/${filename}`;
-  } catch (error) {
-    console.error("Failed to generate thumbnail:", error);
-    return null;
-  }
 }
 
 /** Resolve an upload URL safely within UPLOADS_DIR to prevent path traversal */
@@ -87,7 +77,9 @@ export async function getImageDimensions(
   const filePath = resolveSafeUploadPath(imageUrl);
   if (!filePath) return null;
   try {
-    const metadata = await sharp(filePath).metadata();
+    const metadata = await sharp(filePath, {
+      limitInputPixels: SHARP_LIMIT_INPUT_PIXELS,
+    }).metadata();
     if (metadata.width && metadata.height) {
       return { width: metadata.width, height: metadata.height };
     }

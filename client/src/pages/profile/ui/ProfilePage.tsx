@@ -14,7 +14,8 @@ import {
   Link as LinkIcon,
   Settings,
 } from "lucide-react";
-import { Card, CardContent, Button, DefaultAvatar, SEOHead, Skeleton } from "@/shared/ui";
+import { Card, CardContent, Button, DefaultAvatar, Skeleton } from "@/shared/ui";
+import { SEOHead } from "@/features/site-settings/ui/SEOHead";
 import { api } from "@/shared/api/client";
 import { useAuthStore } from "@/features/auth/model/store";
 import { parseMarkdown } from "@/shared/lib/markdown/parser";
@@ -76,6 +77,8 @@ export default function ProfilePage() {
               <img
                 src={profile.avatarUrl}
                 alt={profile.displayName}
+                width={96}
+                height={96}
                 className="h-24 w-24 rounded-full object-cover"
               />
             ) : (

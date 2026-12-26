@@ -26,7 +26,11 @@ export const remoteCategories = sqliteTable(
     description: text("description"),
     createdAt: text("created_at").notNull(),
   },
-  (table) => [index("idx_remote_categories_blog").on(table.remoteBlogId)],
+  (table) => [
+    index("idx_remote_categories_blog").on(table.remoteBlogId),
+    // Prevent duplicate remote category entries for the same blog and remote ID
+    uniqueIndex("idx_remote_categories_blog_remote").on(table.remoteBlogId, table.remoteId),
+  ],
 );
 
 // ============ categorySubscriptions — subscription relations ============
@@ -42,6 +46,8 @@ export const categorySubscriptions = sqliteTable(
       .references(() => remoteCategories.id, { onDelete: "cascade" }),
     isActive: integer("is_active", { mode: "boolean" }).default(true).notNull(),
     lastSyncedAt: text("last_synced_at"),
+    // Optional shared HMAC-SHA256 secret negotiated during subscription for webhook authentication
+    webhookSecret: text("webhook_secret"),
     createdAt: text("created_at").notNull(),
   },
   (table) => [uniqueIndex("idx_cat_sub_unique").on(table.localCategoryId, table.remoteCategoryId)],
@@ -99,6 +105,8 @@ export const subscribers = sqliteTable(
     subscriberUrl: text("subscriber_url").notNull(),
     callbackUrl: text("callback_url").notNull(),
     isActive: integer("is_active", { mode: "boolean" }).default(true).notNull(),
+    // Optional shared HMAC-SHA256 secret used to sign outbound webhooks to this subscriber
+    webhookSecret: text("webhook_secret"),
     createdAt: text("created_at").notNull(),
   },
   (table) => [uniqueIndex("idx_subscribers_unique").on(table.categoryId, table.subscriberUrl)],

@@ -451,12 +451,29 @@ export const ko: Record<TranslationKeys, string> = {
   err_self_subscription_forbidden: "자신의 블로그는 구독할 수 없습니다.",
   err_subscription_revoked:
     "원격 서버에서 구독이 거부되었습니다. 발행자가 구독을 해지했거나 접근을 차단했을 수 있습니다.",
+  err_dns_resolution_failed: "원격 서버의 도메인(DNS)을 확인할 수 없습니다.",
+  err_too_many_redirects: "원격 서버의 리다이렉트 횟수가 너무 많습니다.",
 
-  // Visitor Analytics
+  // Visitor Analytics & Access Logs
   today_visitors: "방문자 수 (24시간)",
   recent_visitors: "최근 방문자",
   recent_visitors_title: "최근 방문자 (24시간)",
   no_visitors_yet: "아직 방문자가 없습니다.",
+  no_access_logs: "아직 접속 기록이 없습니다.",
+  view_access_logs: "접속 기록 보기",
+  visitors_table_time: "시간",
+  visitors_table_ip: "IP",
+  visitors_table_os: "OS",
+  visitors_table_browser: "브라우저",
+  visitors_table_referer: "유입 경로",
+  skip_to_main: "본문으로 바로가기",
+  avatar_format_hint: "JPEG, PNG, WebP, GIF (최대 5MB)",
+  social_url_placeholder: "URL",
+  social_label_placeholder: "라벨",
+  social_remove_link: "소셜 링크 삭제",
+  share_on_x: "X에 공유하기 (새 탭)",
+  share_on_facebook: "Facebook에 공유하기 (새 탭)",
+  share_on_linkedin: "LinkedIn에 공유하기 (새 탭)",
 
   // Admin - Template Management
   admin_template_title: "템플릿 관리",

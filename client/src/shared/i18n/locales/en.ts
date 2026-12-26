@@ -446,12 +446,29 @@ export const en = {
   err_private_ip_forbidden: "Private IP addresses are not allowed.",
   err_self_subscription_forbidden: "Cannot subscribe to your own blog.",
   err_subscription_revoked: "Subscription revoked by the remote blog. Sync stopped.",
+  err_dns_resolution_failed: "Could not resolve remote host DNS.",
+  err_too_many_redirects: "Remote server redirected too many times.",
 
-  // Visitor Analytics
+  // Visitor Analytics & Access Logs
   today_visitors: "Visitors (24h)",
   recent_visitors: "Recent Visitors",
   recent_visitors_title: "Recent Visitors (24h)",
   no_visitors_yet: "No visitors yet.",
+  no_access_logs: "No access logs yet.",
+  view_access_logs: "View access logs",
+  visitors_table_time: "Time",
+  visitors_table_ip: "IP",
+  visitors_table_os: "OS",
+  visitors_table_browser: "Browser",
+  visitors_table_referer: "Referer",
+  skip_to_main: "Skip to main content",
+  avatar_format_hint: "JPEG, PNG, WebP, GIF (max 5MB)",
+  social_url_placeholder: "URL",
+  social_label_placeholder: "Label",
+  social_remove_link: "Remove social link",
+  share_on_x: "Share on X (opens in new tab)",
+  share_on_facebook: "Share on Facebook (opens in new tab)",
+  share_on_linkedin: "Share on LinkedIn (opens in new tab)",
 
   // Admin - Template Management
   admin_template_title: "Post Templates",

@@ -139,7 +139,7 @@ describe("Settings & Profile API", () => {
   });
 
   describe("PUT /api/profile/account", () => {
-    it("should change email with correct current password", async () => {
+    it("should change email, bump tokenVersion, invalidate old token, and issue fresh cookie", async () => {
       const res = await app.request("/api/profile/account", {
         method: "PUT",
         headers: {
@@ -155,9 +155,24 @@ describe("Settings & Profile API", () => {
       const data = (await res.json()) as { email: string };
       expect(data.email).toBe("newemail@test.com");
 
-      // Restore email
+      // Old token should now be rejected with 401
+      const oldMe = await app.request("/api/auth/me", {
+        headers: { Cookie: `zlog_token=${token}` },
+      });
+      expect(oldMe.status).toBe(401);
+
+      // Fresh Set-Cookie returned by account update should authenticate cleanly
+      const newCookie = res.headers.get("Set-Cookie") ?? "";
+      const freshToken = /zlog_token=([^;]+)/.exec(newCookie)?.[1] ?? "";
+      expect(freshToken).toBeTruthy();
+      const newMe = await app.request("/api/auth/me", {
+        headers: { Cookie: `zlog_token=${freshToken}` },
+      });
+      expect(newMe.status).toBe(200);
+
+      // Restore email & tokenVersion for subsequent test cases in this suite
       db.update(schema.owner)
-        .set({ email: admin.email })
+        .set({ email: admin.email, tokenVersion: 0 })
         .where(eq(schema.owner.id, admin.id))
         .run();
     });
@@ -307,6 +322,65 @@ describe("Settings & Profile API", () => {
       expect(res.status).toBe(200);
       const data = (await res.json()) as Record<string, string>;
       expect(data).toMatchObject(themePayload);
+    });
+  });
+
+  describe("Avatar upload hardening & API 404 routing", () => {
+    it("should reject spoofed non-image bytes even with image/png content type and traversal filename", async () => {
+      const fd = new FormData();
+      const fakeFile = new File(["not-a-real-image"], "../../evil.php", { type: "image/png" });
+      fd.append("avatar", fakeFile);
+
+      const res = await app.request("/api/profile/avatar", {
+        method: "POST",
+        headers: { Cookie: `zlog_token=${token}` },
+        body: fd,
+      });
+      expect(res.status).toBe(400);
+    });
+
+    it("should accept valid PNG bytes with crafted traversal filename and derive safe extension from sharp metadata", async () => {
+      const sharp = (await import("sharp")).default;
+      const pngBytes = await sharp({
+        create: {
+          width: 16,
+          height: 16,
+          channels: 4,
+          background: { r: 108, g: 92, b: 231, alpha: 1 },
+        },
+      })
+        .png()
+        .toBuffer();
+
+      const fd = new FormData();
+      const craftedFile = new File([new Uint8Array(pngBytes)], "../../../evil.php", {
+        type: "image/png",
+      });
+      fd.append("avatar", craftedFile);
+
+      const res = await app.request("/api/profile/avatar", {
+        method: "POST",
+        headers: { Cookie: `zlog_token=${token}` },
+        body: fd,
+      });
+      expect(res.status).toBe(200);
+      const data = (await res.json()) as { avatarUrl: string };
+      expect(data.avatarUrl).toMatch(/^\/uploads\/avatar\/256\/[a-zA-Z0-9-]+\.webp$/);
+
+      // Clean up generated avatar files via DELETE /api/profile/avatar
+      const delRes = await app.request("/api/profile/avatar", {
+        method: "DELETE",
+        headers: { Cookie: `zlog_token=${token}` },
+      });
+      expect(delRes.status).toBe(200);
+    });
+
+    it("should return HTTP 404 JSON for unmatched GET /api/* routes", async () => {
+      const res = await app.request("/api/nonexistent-endpoint");
+      expect(res.status).toBe(404);
+      const data = (await res.json()) as { success: boolean; error: { code: string } };
+      expect(data.success).toBe(false);
+      expect(data.error.code).toBe("NOT_FOUND");
     });
   });
 });

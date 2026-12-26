@@ -1,8 +1,8 @@
 import { useEffect } from "react";
 import { RouterProvider } from "react-router";
+import { ErrorBoundary } from "@zebra/core/client";
 import { router } from "./router";
 import { Providers } from "./providers";
-import { ErrorBoundary } from "./ErrorBoundary";
 import { useThemeStore } from "@/features/toggle-theme/model/store";
 import { useAuthStore } from "@/features/auth/model/store";
 import { useSiteSettingsStore } from "@/features/site-settings/model/store";
@@ -21,9 +21,10 @@ export default function App() {
     void fetchSettings();
     // Wait for auth check to settle before recording a visit so admin sessions are not counted
     void checkAuth().then(() => {
-      recordVisit();
+      recordVisit(useAuthStore.getState().isAuthenticated);
     });
   }, [initTheme, initLocale, checkAuth, fetchSettings]);
+
   return (
     <ErrorBoundary>
       <Providers>

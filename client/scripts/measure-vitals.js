@@ -24,6 +24,25 @@ async function waitForServer() {
   throw new Error("Server did not start in time");
 }
 
+async function resolveChromePath() {
+  if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
+  const macCandidates = [
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+    "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+    "/Applications/Chromium.app/Contents/MacOS/Chromium",
+  ];
+  for (const candidate of macCandidates) {
+    try {
+      await fs.access(candidate);
+      return candidate;
+    } catch {
+      // Continue searching installed Chromium-based browsers
+    }
+  }
+  return undefined;
+}
+
 async function runLighthouse() {
   console.log("Building project and starting preview server...");
   const serverProcess = spawn(
@@ -32,6 +51,8 @@ async function runLighthouse() {
     {
       stdio: "ignore",
       shell: true,
+      // Spawn in its own process group so killing -pid terminates both shell and vite preview cleanly
+      detached: true,
     },
   );
 
@@ -40,7 +61,11 @@ async function runLighthouse() {
     await waitForServer();
     console.log(`Server is ready at ${URL}. Running Lighthouse...`);
 
-    chrome = await chromeLauncher.launch({ chromeFlags: ["--headless"] });
+    const chromePath = await resolveChromePath();
+    chrome = await chromeLauncher.launch({
+      chromeFlags: ["--headless"],
+      ...(chromePath ? { chromePath } : {}),
+    });
     const options = {
       logLevel: "error", // Only log errors to keep console output clean
       output: "json",
@@ -90,7 +115,15 @@ async function runLighthouse() {
       await chrome.kill();
     }
     console.log("Stopping preview server...");
-    serverProcess.kill();
+    try {
+      if (serverProcess.pid) {
+        process.kill(-serverProcess.pid, "SIGTERM");
+      } else {
+        serverProcess.kill();
+      }
+    } catch {
+      serverProcess.kill();
+    }
   }
 }
 

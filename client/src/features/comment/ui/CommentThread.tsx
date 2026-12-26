@@ -44,8 +44,8 @@ export function CommentThread({
   const isDeleted = !!comment.deletedAt;
   const handleLike = async () => {
     try {
-      await likeComment(comment.id, getVisitorId());
-      showToast(t("post_like_added"), "success");
+      const res = await likeComment(comment.id, getVisitorId());
+      showToast(res.liked ? t("post_like_added") : t("post_like_removed"), "success");
       onRefresh();
     } catch {
       showToast(t("post_like_failed"), "error");
@@ -175,7 +175,7 @@ export function CommentThread({
               />
               {/* Character counter for edit comment length feedback */}
               <div className="text-right text-xs text-[var(--color-text-secondary)]">
-                <span className={editContent.length > 1800 ? "text-[var(--color-accent)]" : ""}>
+                <span className={editContent.length > 1800 ? "text-[var(--color-highlight)]" : ""}>
                   {editContent.length}
                 </span>
                 /2000
@@ -215,15 +215,18 @@ export function CommentThread({
           {!isDeleted && !isEditing && (
             <div className="mt-2 flex items-center gap-3">
               <button
+                type="button"
                 onClick={handleLike}
                 aria-label={t("comment_like")}
-                className={`flex items-center gap-1 text-xs transition-colors ${comment.isLikedByMe ? "text-[var(--color-accent)]" : "text-[var(--color-text-secondary)] hover:text-[var(--color-accent)]"}`}
+                aria-pressed={comment.isLikedByMe}
+                className={`flex items-center gap-1 text-xs transition-colors ${comment.isLikedByMe ? "text-[var(--color-highlight)]" : "text-[var(--color-text-secondary)] hover:text-[var(--color-highlight)]"}`}
               >
                 <Heart className={`h-3.5 w-3.5 ${comment.isLikedByMe ? "fill-current" : ""}`} />
                 {comment.likeCount > 0 && comment.likeCount}
               </button>
               {depth < 2 && (
                 <button
+                  type="button"
                   onClick={() => {
                     setShowReply(!showReply);
                   }}
@@ -235,6 +238,7 @@ export function CommentThread({
               )}
               {canEdit && (
                 <button
+                  type="button"
                   onClick={onEditClick}
                   className="flex items-center gap-1 text-xs text-[var(--color-text-secondary)] hover:text-[var(--color-primary)]"
                 >
@@ -244,6 +248,7 @@ export function CommentThread({
               )}
               {canDelete && (
                 <button
+                  type="button"
                   onClick={onDeleteClick}
                   className="flex items-center gap-1 text-xs text-[var(--color-text-secondary)] hover:text-[var(--color-destructive)]"
                 >

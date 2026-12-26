@@ -3,6 +3,7 @@ import * as schema from "../db/schema.js";
 import { eq, and } from "drizzle-orm";
 import type { WebhookEvent } from "@zlog/shared";
 import { fixRemoteContentUrls, fixRemoteUrl, safeOutboundFetch } from "../lib/remoteUrl.js";
+import { signWebhookPayload } from "../lib/webhookAuth.js";
 
 export async function sendWebhookToSubscribers(
   event: WebhookEvent["event"],
@@ -44,16 +45,24 @@ export async function sendWebhookToSubscribers(
     siteUrl,
   };
 
-  // Deliver webhooks concurrently with SSRF validation so one slow subscriber cannot stall others
+  const rawBody = JSON.stringify(payload);
+  const timestamp = String(Math.floor(Date.now() / 1000));
+
+  // Deliver webhooks concurrently with SSRF validation and optional HMAC-SHA256 signing
   await Promise.allSettled(
     subs.map(async (sub) => {
       try {
+        const headers: Record<string, string> = { "Content-Type": "application/json" };
+        if (sub.webhookSecret) {
+          headers["X-Zlog-Timestamp"] = timestamp;
+          headers["X-Zlog-Signature"] = signWebhookPayload(rawBody, timestamp, sub.webhookSecret);
+        }
         await safeOutboundFetch(
           sub.callbackUrl,
           {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(payload),
+            headers,
+            body: rawBody,
             signal: AbortSignal.timeout(10000),
           },
           siteUrl,

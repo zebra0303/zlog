@@ -112,7 +112,7 @@ export function CategoryManager() {
       return;
     }
 
-    // No posts: confirm and delete directly
+    // No published posts: attempt direct delete; if server reports 409 (draft/deleted posts exist), open move-target UI
     const isConfirmed = await confirm(t("admin_cat_delete_confirm", { name }));
     if (!isConfirmed) return;
     try {
@@ -121,6 +121,13 @@ export function CategoryManager() {
       fetchCategories();
       notifyCategoryChange();
     } catch (err) {
+      const status = (err as { status?: number } | null)?.status;
+      if (status === 409) {
+        const firstTarget = categories.find((c) => c.id !== id);
+        setDeletingId(id);
+        setMoveTargetId(firstTarget?.id ?? "");
+        return;
+      }
       setError(getErrorMessage(err, t("admin_cat_delete_failed")));
     }
   };

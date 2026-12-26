@@ -1,5 +1,5 @@
 import { Context, Next } from "hono";
-import { getCookie } from "hono/cookie";
+import { getCookie, setCookie } from "hono/cookie";
 import { jwtVerify, SignJWT } from "jose";
 import { db } from "../db/index.js";
 import * as schema from "../db/schema.js";
@@ -11,21 +11,24 @@ export const SECRET_KEY = new TextEncoder().encode(
   resolveJwtSecret(process.env.JWT_SECRET, process.env.NODE_ENV),
 );
 
-export async function createToken(ownerId: string): Promise<string> {
-  return new SignJWT({ sub: ownerId, type: "admin" })
+export async function createToken(ownerId: string, tokenVersion = 0): Promise<string> {
+  return new SignJWT({ sub: ownerId, type: "admin", ver: tokenVersion })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
     .setExpirationTime("7d")
     .sign(SECRET_KEY);
 }
 
-export async function verifyToken(token: string): Promise<{ sub: string; iat: number } | null> {
+export async function verifyToken(
+  token: string,
+): Promise<{ sub: string; iat: number; ver: number } | null> {
   try {
     const { payload } = await jwtVerify(token, SECRET_KEY);
     // Reject non-admin tokens (e.g. OAuth commenter session cookies)
     if (payload.type === "commenter") return null;
     if (!payload.sub || typeof payload.iat !== "number") return null;
-    return { sub: payload.sub, iat: payload.iat };
+    const ver = typeof payload.ver === "number" ? payload.ver : 0;
+    return { sub: payload.sub, iat: payload.iat, ver };
   } catch {
     return null;
   }
@@ -52,6 +55,16 @@ export async function verifyCommenterToken(token: string): Promise<string | null
 // Threshold for sliding session renewal (24 hours)
 const TOKEN_REFRESH_AGE_SEC = 24 * 60 * 60;
 
+export function setAuthCookie(c: Context, token: string): void {
+  setCookie(c, "zlog_token", token, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "Lax",
+    maxAge: 7 * 24 * 60 * 60, // 7 days
+    path: "/",
+  });
+}
+
 export async function authMiddleware(c: Context, next: Next) {
   const token = getCookie(c, "zlog_token");
   if (!token) {
@@ -68,33 +81,48 @@ export async function authMiddleware(c: Context, next: Next) {
     return c.json({ error: "User not found." }, 401);
   }
 
+  // Reject tokens issued prior to the latest password/email rotation
+  if (result.ver !== ownerRecord.tokenVersion) {
+    return c.json({ error: "Session invalidated. Please sign in again." }, 401);
+  }
+
   c.set("owner", ownerRecord);
   c.set("ownerId", result.sub);
 
-  // Sliding session: flag renewal if token is older than 24h
+  // Prevent service workers and shared proxies from caching authenticated admin responses
+  c.header("Cache-Control", "private, no-store");
+
+  // Perform sliding JWT cookie renewal directly across all authenticated admin routes
   const tokenAge = Math.floor(Date.now() / 1000) - result.iat;
   if (tokenAge >= TOKEN_REFRESH_AGE_SEC) {
     c.set("shouldRefreshToken", true);
+    const newToken = await createToken(ownerRecord.id, ownerRecord.tokenVersion);
+    setAuthCookie(c, newToken);
   }
 
   await next();
 }
 
-export async function optionalAuthMiddleware(c: Context, next: Next) {
+export async function resolveValidAdmin(
+  c: Context,
+): Promise<typeof schema.owner.$inferSelect | null> {
   const token = getCookie(c, "zlog_token");
-  if (token) {
-    const result = await verifyToken(token);
-    if (result) {
-      const ownerRecord = db
-        .select()
-        .from(schema.owner)
-        .where(eq(schema.owner.id, result.sub))
-        .get();
-      if (ownerRecord) {
-        c.set("owner", ownerRecord);
-        c.set("ownerId", result.sub);
-      }
-    }
+  if (!token) return null;
+  const result = await verifyToken(token);
+  if (!result) return null;
+  const ownerRecord = db.select().from(schema.owner).where(eq(schema.owner.id, result.sub)).get();
+  if (!ownerRecord) return null;
+  if (result.ver !== ownerRecord.tokenVersion) return null;
+  return ownerRecord;
+}
+
+export async function optionalAuthMiddleware(c: Context, next: Next) {
+  const ownerRecord = await resolveValidAdmin(c);
+  if (ownerRecord) {
+    c.set("owner", ownerRecord);
+    c.set("ownerId", ownerRecord.id);
+    // Ensure admin-enriched responses (e.g. secret categories, Slack webhook) are never cached publicly
+    c.header("Cache-Control", "private, no-store");
   }
   await next();
 }

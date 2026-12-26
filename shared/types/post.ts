@@ -43,6 +43,13 @@ export interface PostWithCategory extends Post {
   commentCount: number;
   likeCount: number;
   isLikedByMe?: boolean;
+  // Server-computed reading time in minutes (allows list endpoints to omit full markdown content)
+  readingTime?: number;
+}
+
+export interface PostListItem extends Omit<PostWithCategory, "content"> {
+  content?: string;
+  readingTime: number;
 }
 
 // ============ Tag ============

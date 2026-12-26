@@ -11,7 +11,8 @@ import {
   Activity,
   ChevronDown,
 } from "lucide-react";
-import { Button, Input, Textarea, Card, CardContent, SEOHead, ToggleSwitch } from "@/shared/ui";
+import { Button, Input, Textarea, Card, CardContent, ToggleSwitch } from "@/shared/ui";
+import { SEOHead } from "@/features/site-settings/ui/SEOHead";
 import { api } from "@/shared/api/client";
 import { useAuthStore } from "@/features/auth/model/store";
 import { useSiteSettingsStore } from "@/features/site-settings/model/store";
@@ -81,9 +82,9 @@ export default function AdminPage() {
     }
 
     if (settings.accent_color) {
-      document.documentElement.style.setProperty("--color-accent", settings.accent_color);
+      document.documentElement.style.setProperty("--color-highlight", settings.accent_color);
     } else {
-      document.documentElement.style.removeProperty("--color-accent");
+      document.documentElement.style.removeProperty("--color-highlight");
     }
 
     const surfaceColor = isDark ? settings.surface_color_dark : settings.surface_color_light;
@@ -104,6 +105,7 @@ export default function AdminPage() {
       document.body.style.background = "";
       document.body.style.backgroundColor = "";
       document.documentElement.style.removeProperty("--color-primary");
+      document.documentElement.style.removeProperty("--color-highlight");
       document.documentElement.style.removeProperty("--color-surface");
       document.documentElement.style.removeProperty("--color-text");
     };
@@ -192,7 +194,10 @@ export default function AdminPage() {
     setTestingSlack(true);
     setSlackTestResult(null);
     try {
-      await api.post("/settings/test-slack", {});
+      // Send current unsaved input URL so admins can test before saving settings
+      await api.post("/settings/test-slack", {
+        webhookUrl: settings.notification_slack_webhook,
+      });
       setSlackTestResult("ok");
     } catch {
       setSlackTestResult("error");
@@ -256,12 +261,13 @@ export default function AdminPage() {
 
       {/* Mobile-only Visitor Stats */}
       <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2.5 text-sm lg:hidden">
-        <VisitorStats />
+        <VisitorStats isAuthenticated={isAuthenticated} />
       </div>
 
       {/* Tab navigation — select on mobile, buttons on desktop */}
       <div className="relative sm:hidden">
         <select
+          aria-label={t("admin_title")}
           value={activeTab}
           onChange={(e) => {
             handleTabChange(e.target.value as AdminTab);
@@ -278,9 +284,16 @@ export default function AdminPage() {
           <ChevronDown className="h-4 w-4" />
         </div>
       </div>
-      <div className="hidden gap-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-1 sm:flex">
+      <div
+        role="tablist"
+        aria-label={t("admin_title")}
+        className="hidden gap-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-1 sm:flex"
+      >
         {tabs.map((tab) => (
           <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === tab.key}
             key={tab.key}
             onClick={() => {
               handleTabChange(tab.key);

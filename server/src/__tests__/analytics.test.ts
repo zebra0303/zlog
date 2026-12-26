@@ -20,23 +20,44 @@ describe("Analytics API", () => {
     analyticsDb.delete(analyticsSchema.visitorLogs).run();
   });
 
-  it("should record a visit for anonymous user", async () => {
-    const res = await app.request("/api/analytics/visit", {
-      method: "POST",
-      headers: {
-        "User-Agent": "Mozilla/5.0 (Test)",
-        "X-Forwarded-For": "1.2.3.4",
-      },
-    });
+  it("should record a visit for anonymous user and respect TRUST_PROXY", async () => {
+    const prevTrustProxy = process.env.TRUST_PROXY;
+    try {
+      // With TRUST_PROXY=true, extractClientIp reads forwarded IP header
+      process.env.TRUST_PROXY = "true";
+      const res = await app.request("/api/analytics/visit", {
+        method: "POST",
+        headers: {
+          "User-Agent": "Mozilla/5.0 (Test)",
+          "X-Forwarded-For": "1.2.3.4",
+        },
+      });
 
-    expect(res.status).toBe(200);
-    const data = await res.json();
-    expect(data).toEqual({ counted: true });
+      expect(res.status).toBe(200);
+      const data = await res.json();
+      expect(data).toEqual({ counted: true });
 
-    // Check DB
-    const log = analyticsDb.select().from(analyticsSchema.visitorLogs).get();
-    expect(log).toBeDefined();
-    expect(log?.ip).toBe("1.2.3.4");
+      // Check DB
+      const log = analyticsDb.select().from(analyticsSchema.visitorLogs).get();
+      expect(log).toBeDefined();
+      expect(log?.ip).toBe("1.2.3.4");
+
+      // With TRUST_PROXY disabled, spoofed X-Forwarded-For must be ignored
+      analyticsDb.delete(analyticsSchema.visitorLogs).run();
+      process.env.TRUST_PROXY = "false";
+      const resUntrusted = await app.request("/api/analytics/visit", {
+        method: "POST",
+        headers: {
+          "User-Agent": "Mozilla/5.0 (Test)",
+          "X-Forwarded-For": "5.6.7.8",
+        },
+      });
+      expect(resUntrusted.status).toBe(200);
+      const untrustedLog = analyticsDb.select().from(analyticsSchema.visitorLogs).get();
+      expect(untrustedLog?.ip).toBeNull();
+    } finally {
+      process.env.TRUST_PROXY = prevTrustProxy;
+    }
   });
 
   it("should not count visit if cookie exists", async () => {

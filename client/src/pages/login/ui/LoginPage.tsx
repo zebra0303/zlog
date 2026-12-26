@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { useSearchParams } from "react-router";
 import { LogIn } from "lucide-react";
-import { Button, Input, Card, CardContent, CardHeader, SEOHead, ZlogLogo } from "@/shared/ui";
+import { Button, Input, Card, CardContent, CardHeader, ZlogLogo } from "@/shared/ui";
+import { SEOHead } from "@/features/site-settings/ui/SEOHead";
 import { useAuthStore } from "@/features/auth/model/store";
 import { useI18n } from "@/shared/i18n";
 import { getErrorMessage } from "@/shared/lib/getErrorMessage";
@@ -48,11 +49,16 @@ export default function LoginPage() {
         <CardContent>
           <form onSubmit={handleSubmit} className="flex flex-col gap-4">
             <div>
-              <label className="mb-1 block text-sm font-medium text-[var(--color-text)]">
+              <label
+                htmlFor="login-email"
+                className="mb-1 block text-sm font-medium text-[var(--color-text)]"
+              >
                 {t("login_email_placeholder")}
               </label>
               <Input
+                id="login-email"
                 type="email"
+                autoComplete="email"
                 placeholder="admin@example.com"
                 value={email}
                 onChange={(e) => {
@@ -63,11 +69,16 @@ export default function LoginPage() {
               />
             </div>
             <div>
-              <label className="mb-1 block text-sm font-medium text-[var(--color-text)]">
+              <label
+                htmlFor="login-password"
+                className="mb-1 block text-sm font-medium text-[var(--color-text)]"
+              >
                 {t("login_password_placeholder")}
               </label>
               <Input
+                id="login-password"
                 type="password"
+                autoComplete="current-password"
                 placeholder="••••••••"
                 value={password}
                 onChange={(e) => {
@@ -77,7 +88,10 @@ export default function LoginPage() {
               />
             </div>
             {error && (
-              <div className="rounded-lg bg-[var(--color-destructive-light)] p-3 text-sm text-[var(--color-destructive)]">
+              <div
+                role="alert"
+                className="rounded-lg bg-[var(--color-destructive-light)] p-3 text-sm text-[var(--color-destructive)]"
+              >
                 {error}
               </div>
             )}

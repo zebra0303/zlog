@@ -88,6 +88,7 @@ beforeAll(() => {
       avatar_size_bytes INTEGER,
       blog_title TEXT,
       blog_description TEXT,
+      token_version INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
@@ -132,6 +133,7 @@ beforeAll(() => {
     CREATE INDEX IF NOT EXISTS idx_posts_status ON posts(status);
     CREATE INDEX IF NOT EXISTS idx_posts_category ON posts(category_id);
     CREATE INDEX IF NOT EXISTS idx_posts_created ON posts(created_at);
+    CREATE INDEX IF NOT EXISTS idx_posts_cat_status_created ON posts(category_id, status, created_at);
 
     CREATE TABLE IF NOT EXISTS tags (
       id TEXT PRIMARY KEY,
@@ -196,7 +198,8 @@ beforeAll(() => {
       name TEXT NOT NULL,
       slug TEXT NOT NULL,
       description TEXT,
-      created_at TEXT NOT NULL
+      created_at TEXT NOT NULL,
+      UNIQUE(remote_blog_id, remote_id)
     );
 
     CREATE TABLE IF NOT EXISTS category_subscriptions (
@@ -205,6 +208,7 @@ beforeAll(() => {
       remote_category_id TEXT NOT NULL REFERENCES remote_categories(id) ON DELETE CASCADE,
       is_active INTEGER NOT NULL DEFAULT 1,
       last_synced_at TEXT,
+      webhook_secret TEXT,
       created_at TEXT NOT NULL,
       UNIQUE(local_category_id, remote_category_id)
     );
@@ -235,6 +239,7 @@ beforeAll(() => {
       subscriber_url TEXT NOT NULL,
       callback_url TEXT NOT NULL,
       is_active INTEGER NOT NULL DEFAULT 1,
+      webhook_secret TEXT,
       created_at TEXT NOT NULL,
       UNIQUE(category_id, subscriber_url)
     );

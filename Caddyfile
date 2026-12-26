@@ -1,12 +1,8 @@
 {$DOMAIN:localhost} {
   encode gzip
 
-  header {
-    X-Content-Type-Options nosniff
-    X-Frame-Options DENY
-    Referrer-Policy strict-origin-when-cross-origin
-    Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
-  }
+  # Security headers (CSP, X-Frame-Options, Referrer-Policy, X-Content-Type-Options, HSTS)
+  # are emitted by the Hono server so Caddy does not send duplicate or conflicting headers.
 
   # Set immutable cache headers on static asset paths while keeping reverse_proxy routing intact
   @static path /uploads/* /assets/*

@@ -4,7 +4,6 @@ import type { EmojiClickData, Theme } from "emoji-picker-react";
 import { useClickOutside } from "@/shared/hooks/useClickOutside";
 import { useI18n } from "@/shared/i18n";
 import { usePopoverAlignment } from "@/shared/hooks/usePopoverAlignment";
-import { useThemeStore } from "@/features/toggle-theme/model/store";
 
 const EmojiPicker = lazy(() => import("emoji-picker-react"));
 
@@ -13,6 +12,7 @@ interface EmojiPickerWrapperProps {
   onToggle: () => void;
   onClose: () => void;
   applyInsert: (text: string) => void;
+  isDark?: boolean;
 }
 
 export function EmojiPickerWrapper({
@@ -20,9 +20,13 @@ export function EmojiPickerWrapper({
   onToggle,
   onClose,
   applyInsert,
+  isDark,
 }: EmojiPickerWrapperProps) {
   const { t } = useI18n();
-  const { isDark } = useThemeStore();
+  // Read dark class from document when prop omitted so shared layer stays decoupled from features
+  const resolvedDark =
+    isDark ??
+    (typeof document !== "undefined" && document.documentElement.classList.contains("dark"));
   const { alignPopover } = usePopoverAlignment();
   const emojiRef = useRef<HTMLDivElement>(null);
   const emojiPopoverRef = useRef<HTMLDivElement>(null);
@@ -61,7 +65,7 @@ export function EmojiPickerWrapper({
             <EmojiPicker
               onEmojiClick={onEmojiClick}
               // Cast via unknown to avoid bundling emoji-picker-react's Theme enum in the main chunk
-              theme={(isDark ? "dark" : "light") as unknown as Theme}
+              theme={(resolvedDark ? "dark" : "light") as unknown as Theme}
               lazyLoadEmojis={true}
               searchDisabled={true}
               skinTonesDisabled={true}

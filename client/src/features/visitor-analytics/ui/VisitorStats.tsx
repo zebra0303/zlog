@@ -1,7 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useClickOutside } from "@/shared/hooks/useClickOutside";
 import { Users, X } from "lucide-react";
-import { useAuthStore } from "@/features/auth/model/store";
 import { api } from "@/shared/api/client";
 import { useI18n } from "@/shared/i18n";
 import { countryFlag, countryName } from "@/shared/lib/country";
@@ -23,6 +22,8 @@ interface VisitorStatsData {
 }
 
 interface VisitorStatsProps {
+  /** Passed from widget/page layer to eliminate cross-feature dependency on auth store (FSD) */
+  isAuthenticated: boolean;
   className?: string;
 }
 
@@ -34,8 +35,7 @@ function decodeReferer(referer: string): string {
   }
 }
 
-export function VisitorStats({ className }: VisitorStatsProps) {
-  const { isAuthenticated } = useAuthStore();
+export function VisitorStats({ isAuthenticated, className }: VisitorStatsProps) {
   const [stats, setStats] = useState<VisitorStatsData | null>(null);
   const [isOpen, setIsOpen] = useState(false);
   const popoverRef = useRef<HTMLDivElement>(null);
@@ -67,11 +67,13 @@ export function VisitorStats({ className }: VisitorStatsProps) {
         <div className="flex items-center gap-2">
           <span className="font-bold text-[var(--color-text)]">{stats.count.toLocaleString()}</span>
           <button
+            type="button"
             onClick={() => {
               setIsOpen(!isOpen);
             }}
             className={`cursor-pointer transition-colors ${isOpen ? "text-[var(--color-primary)]" : "text-[var(--color-text-secondary)] hover:text-[var(--color-primary)]"}`}
             aria-label={t("recent_visitors")}
+            aria-expanded={isOpen}
           >
             <Users className="h-4 w-4" />
           </button>
@@ -95,6 +97,8 @@ export function VisitorStats({ className }: VisitorStatsProps) {
                 </span>
               </div>
               <button
+                type="button"
+                aria-label={t("close")}
                 onClick={() => {
                   setIsOpen(false);
                 }}
@@ -113,11 +117,11 @@ export function VisitorStats({ className }: VisitorStatsProps) {
                 <table className="w-full text-xs">
                   <thead>
                     <tr className="border-b border-[var(--color-border)] text-left text-[var(--color-text-secondary)]">
-                      <th className="px-3 py-1.5 font-medium">Time</th>
-                      <th className="px-3 py-1.5 font-medium">IP</th>
-                      <th className="px-3 py-1.5 font-medium">OS</th>
-                      <th className="px-3 py-1.5 font-medium">Browser</th>
-                      <th className="px-3 py-1.5 font-medium">Referer</th>
+                      <th className="px-3 py-1.5 font-medium">{t("visitors_table_time")}</th>
+                      <th className="px-3 py-1.5 font-medium">{t("visitors_table_ip")}</th>
+                      <th className="px-3 py-1.5 font-medium">{t("visitors_table_os")}</th>
+                      <th className="px-3 py-1.5 font-medium">{t("visitors_table_browser")}</th>
+                      <th className="px-3 py-1.5 font-medium">{t("visitors_table_referer")}</th>
                     </tr>
                   </thead>
                   <tbody>

@@ -1,10 +1,17 @@
 import { Hono } from "hono";
 import { db } from "../db/index.js";
 import * as schema from "../db/schema.js";
-import { eq, sql } from "drizzle-orm";
-import { authMiddleware, optionalAuthMiddleware } from "../middleware/auth.js";
+import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import {
+  authMiddleware,
+  optionalAuthMiddleware,
+  createToken,
+  setAuthCookie,
+} from "../middleware/auth.js";
 import { generateId } from "../lib/uuid.js";
 import { verifyPassword, hashPassword } from "../lib/password.js";
+import { startSyncWorker } from "../services/syncService.js";
+import { isValidSlackWebhookUrl, sendSafeSlackWebhook } from "../lib/slack.js";
 import sharp from "sharp";
 import { mkdirSync, unlinkSync, readdirSync } from "fs";
 import path from "path";
@@ -12,16 +19,27 @@ import type { AppVariables } from "../types/env.js";
 
 const settingsRoute = new Hono<{ Variables: AppVariables }>();
 
-function isValidSlackWebhookUrl(url: string): boolean {
-  try {
-    const parsed = new URL(url);
-    return (
-      parsed.protocol === "https:" &&
-      parsed.hostname === "hooks.slack.com" &&
-      parsed.pathname.startsWith("/services/")
-    );
-  } catch {
-    return false;
+const SHARP_LIMIT_INPUT_PIXELS = 25_000_000;
+const AVATAR_FORMAT_EXTENSIONS: Partial<Record<string, string>> = {
+  jpeg: "jpg",
+  png: "png",
+  webp: "webp",
+  gif: "gif",
+};
+
+function removeAvatarFiles(avatarUrl: string | null | undefined): void {
+  if (!avatarUrl) return;
+  const oldUuid = avatarUrl.split("/").pop()?.replace(".webp", "");
+  if (!oldUuid || !/^[a-zA-Z0-9-]+$/.test(oldUuid)) return;
+  const uploadsBase = path.join(process.cwd(), "uploads", "avatar");
+  for (const dir of ["original", "256", "192", "64"]) {
+    try {
+      for (const f of readdirSync(path.join(uploadsBase, dir))) {
+        if (f.startsWith(oldUuid)) unlinkSync(path.join(uploadsBase, dir, f));
+      }
+    } catch {
+      /* ignore */
+    }
   }
 }
 
@@ -39,18 +57,37 @@ settingsRoute.get("/profile", optionalAuthMiddleware, (c) => {
     .orderBy(schema.socialLinks.sortOrder)
     .all();
 
+  // Exclude secret categories, drafts, and deleted posts from public profile statistics
+  const publicPostCondition = and(
+    eq(schema.posts.status, "published"),
+    or(
+      isNull(schema.posts.categoryId),
+      inArray(
+        schema.posts.categoryId,
+        db
+          .select({ id: schema.categories.id })
+          .from(schema.categories)
+          .where(eq(schema.categories.isPublic, true)),
+      ),
+    ),
+  );
+
+  const postFilter = isAdmin ? eq(schema.posts.status, "published") : publicPostCondition;
+
   const totalPosts = db
     .select({ count: sql<number>`count(*)` })
     .from(schema.posts)
-    .where(eq(schema.posts.status, "published"))
+    .where(postFilter)
     .get();
   const totalCategories = db
     .select({ count: sql<number>`count(*)` })
     .from(schema.categories)
+    .where(isAdmin ? undefined : eq(schema.categories.isPublic, true))
     .get();
   const totalViews = db
     .select({ total: sql<number>`coalesce(sum(view_count), 0)` })
     .from(schema.posts)
+    .where(postFilter)
     .get();
 
   return c.json({
@@ -134,44 +171,50 @@ settingsRoute.post("/profile/avatar", authMiddleware, async (c) => {
   mkdirSync(path.join(uploadsBase, "64"), { recursive: true });
 
   const uuid = generateId();
-  const ext = file.name.split(".").pop() ?? "jpg";
   const buffer = Buffer.from(await file.arrayBuffer());
 
-  await sharp(buffer).toFile(path.join(uploadsBase, "original", `${uuid}.${ext}`));
-  await sharp(buffer)
-    .resize(256, 256, { fit: "cover" })
-    .webp({ quality: 85 })
-    .toFile(path.join(uploadsBase, "256", `${uuid}.webp`));
-  await sharp(buffer)
-    .resize(192, 192, { fit: "cover" })
-    .webp({ quality: 85 })
-    .toFile(path.join(uploadsBase, "192", `${uuid}.webp`));
-  await sharp(buffer)
-    .resize(64, 64, { fit: "cover" })
-    .webp({ quality: 85 })
-    .toFile(path.join(uploadsBase, "64", `${uuid}.webp`));
+  // Validate actual image bytes via sharp metadata (defends against decompression bombs and spoofed filenames/extensions)
+  let ext: string;
+  try {
+    const metadata = await sharp(buffer, { limitInputPixels: SHARP_LIMIT_INPUT_PIXELS }).metadata();
+    const mappedExt = AVATAR_FORMAT_EXTENSIONS[metadata.format];
+    if (!mappedExt) {
+      return c.json({ error: "Only JPEG, PNG, WebP, and GIF formats are supported." }, 400);
+    }
+    ext = mappedExt;
+  } catch {
+    return c.json({ error: "Invalid image file." }, 400);
+  }
+
+  // Decode and auto-orient once, then clone for each target variant
+  const rotated = sharp(buffer, { limitInputPixels: SHARP_LIMIT_INPUT_PIXELS }).rotate();
+  await Promise.all([
+    rotated.clone().toFile(path.join(uploadsBase, "original", `${uuid}.${ext}`)),
+    rotated
+      .clone()
+      .resize(256, 256, { fit: "cover" })
+      .webp({ quality: 85 })
+      .toFile(path.join(uploadsBase, "256", `${uuid}.webp`)),
+    rotated
+      .clone()
+      .resize(192, 192, { fit: "cover" })
+      .webp({ quality: 85 })
+      .toFile(path.join(uploadsBase, "192", `${uuid}.webp`)),
+    rotated
+      .clone()
+      .resize(64, 64, { fit: "cover" })
+      .webp({ quality: 85 })
+      .toFile(path.join(uploadsBase, "64", `${uuid}.webp`)),
+  ]);
 
   const current = db.select().from(schema.owner).where(eq(schema.owner.id, ownerId)).get();
-  if (current?.avatarUrl) {
-    const oldUuid = current.avatarUrl.split("/").pop()?.replace(".webp", "");
-    if (oldUuid) {
-      for (const dir of ["original", "256", "192", "64"]) {
-        try {
-          for (const f of readdirSync(path.join(uploadsBase, dir))) {
-            if (f.startsWith(oldUuid)) unlinkSync(path.join(uploadsBase, dir, f));
-          }
-        } catch {
-          /* ignore */
-        }
-      }
-    }
-  }
+  removeAvatarFiles(current?.avatarUrl);
 
   const avatarUrl = `/uploads/avatar/256/${uuid}.webp`;
   db.update(schema.owner)
     .set({
       avatarUrl,
-      avatarOriginalName: file.name,
+      avatarOriginalName: path.basename(file.name),
       avatarMimeType: file.type,
       avatarSizeBytes: file.size,
       updatedAt: new Date().toISOString(),
@@ -184,6 +227,10 @@ settingsRoute.post("/profile/avatar", authMiddleware, async (c) => {
 
 settingsRoute.delete("/profile/avatar", authMiddleware, (c) => {
   const ownerId = c.get("ownerId");
+  const current = db.select().from(schema.owner).where(eq(schema.owner.id, ownerId)).get();
+  // Remove orphaned avatar image files from disk when deleting avatar
+  removeAvatarFiles(current?.avatarUrl);
+
   db.update(schema.owner)
     .set({
       avatarUrl: null,
@@ -206,14 +253,18 @@ settingsRoute.put("/profile/social-links", authMiddleware, async (c) => {
     links: { platform: string; url: string; label?: string; sortOrder?: number }[];
   }>();
 
-  // Validate each URL has safe protocol (http/https only)
+  // Validate each URL has safe protocol (http, https, or mailto)
   for (const link of body.links) {
     try {
       const parsed = new URL(link.url);
-      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      if (
+        parsed.protocol !== "http:" &&
+        parsed.protocol !== "https:" &&
+        parsed.protocol !== "mailto:"
+      ) {
         return c.json(
           {
-            error: `Invalid URL protocol for "${link.platform}". Only http and https are allowed.`,
+            error: `Invalid URL protocol for "${link.platform}". Only http, https, and mailto are allowed.`,
           },
           400,
         );
@@ -223,18 +274,21 @@ settingsRoute.put("/profile/social-links", authMiddleware, async (c) => {
     }
   }
 
-  db.delete(schema.socialLinks).run();
-  for (const [i, link] of body.links.entries()) {
-    db.insert(schema.socialLinks)
-      .values({
-        id: generateId(),
-        platform: link.platform,
-        url: link.url,
-        label: link.label ?? null,
-        sortOrder: link.sortOrder ?? i,
-      })
-      .run();
-  }
+  // Replace social links atomically inside a transaction
+  db.transaction((tx) => {
+    tx.delete(schema.socialLinks).run();
+    for (const [i, link] of body.links.entries()) {
+      tx.insert(schema.socialLinks)
+        .values({
+          id: generateId(),
+          platform: link.platform,
+          url: link.url,
+          label: link.label ?? null,
+          sortOrder: link.sortOrder ?? i,
+        })
+        .run();
+    }
+  });
   return c.json(db.select().from(schema.socialLinks).orderBy(schema.socialLinks.sortOrder).all());
 });
 
@@ -269,12 +323,15 @@ settingsRoute.put("/profile/account", authMiddleware, async (c) => {
   const now = new Date().toISOString();
   const updateData: Record<string, unknown> = { updatedAt: now };
 
+  let credentialsChanged = false;
+
   // Change email
   if (body.email !== undefined && body.email !== ownerRecord.email) {
     if (!body.email.includes("@")) {
       return c.json({ error: "Please enter a valid email address." }, 400);
     }
     updateData.email = body.email;
+    credentialsChanged = true;
   }
 
   // Change password
@@ -283,9 +340,23 @@ settingsRoute.put("/profile/account", authMiddleware, async (c) => {
       return c.json({ error: "New password must be at least 8 characters long." }, 400);
     }
     updateData.passwordHash = hashPassword(body.newPassword);
+    credentialsChanged = true;
+  }
+
+  // Bump tokenVersion to invalidate all previously issued sessions and refresh current cookie
+  const nextTokenVersion = credentialsChanged
+    ? ownerRecord.tokenVersion + 1
+    : ownerRecord.tokenVersion;
+  if (credentialsChanged) {
+    updateData.tokenVersion = nextTokenVersion;
   }
 
   db.update(schema.owner).set(updateData).where(eq(schema.owner.id, ownerId)).run();
+
+  if (credentialsChanged) {
+    const freshToken = await createToken(ownerId, nextTokenVersion);
+    setAuthCookie(c, freshToken);
+  }
 
   const updated = db.select().from(schema.owner).where(eq(schema.owner.id, ownerId)).get();
   if (!updated) return c.json({ error: "Update failed." }, 500);
@@ -313,30 +384,28 @@ settingsRoute.get("/settings", optionalAuthMiddleware, (c) => {
 });
 
 settingsRoute.post("/settings/test-slack", authMiddleware, async (c) => {
-  const webhookUrl =
-    db
-      .select()
-      .from(schema.siteSettings)
-      .where(eq(schema.siteSettings.key, "notification_slack_webhook"))
-      .get()?.value ?? "";
+  // Allow testing the unsaved webhook URL from the admin form, falling back to the saved DB setting
+  const body = await c.req.json<{ webhookUrl?: string }>().catch(() => null);
+  const bodyUrl = body?.webhookUrl?.trim();
+  const savedUrl = db
+    .select()
+    .from(schema.siteSettings)
+    .where(eq(schema.siteSettings.key, "notification_slack_webhook"))
+    .get()?.value;
+  const candidateUrl = bodyUrl && bodyUrl.length > 0 ? bodyUrl : (savedUrl ?? "");
 
-  if (!webhookUrl) {
+  if (!candidateUrl) {
     return c.json({ error: "Slack webhook URL is not configured." }, 400);
   }
 
   // Restrict outbound test requests strictly to official Slack Incoming Webhook URLs
-  if (!isValidSlackWebhookUrl(webhookUrl)) {
+  if (!isValidSlackWebhookUrl(candidateUrl)) {
     return c.json({ error: "Invalid Slack webhook URL." }, 400);
   }
 
   try {
-    const res = await fetch(webhookUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        text: "✅ zlog 알림 테스트 성공! 댓글 알림이 정상적으로 설정되었습니다.",
-      }),
-      signal: AbortSignal.timeout(10000),
+    const res = await sendSafeSlackWebhook(candidateUrl, {
+      text: "✅ zlog 알림 테스트 성공! 댓글 알림이 정상적으로 설정되었습니다.",
     });
     if (!res.ok) {
       return c.json({ error: `Slack responded with ${res.status}` }, 502);
@@ -419,6 +488,11 @@ settingsRoute.put("/settings", authMiddleware, async (c) => {
       db.insert(schema.siteSettings).values({ id: generateId(), key, value, updatedAt: now }).run();
     }
   }
+  // Reschedule background sync worker immediately when sync interval setting changes
+  if (Object.prototype.hasOwnProperty.call(body, "webhook_sync_interval")) {
+    startSyncWorker();
+  }
+
   const settings = db.select().from(schema.siteSettings).all();
   const result: Record<string, string> = {};
   for (const s of settings) result[s.key] = s.value;

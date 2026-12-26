@@ -2,16 +2,9 @@ import { useEffect, useState, useRef, useCallback } from "react";
 import { useParams, useNavigate, useLocation } from "react-router";
 import { Eye, Edit3, Save, ArrowLeft, ImageIcon, Upload, Loader2 } from "lucide-react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import {
-  Button,
-  Input,
-  Card,
-  CardContent,
-  SEOHead,
-  MarkdownToolbar,
-  useConfirm,
-  useToast,
-} from "@/shared/ui";
+import { Button, Input, Card, CardContent, useConfirm, useToast } from "@/shared/ui";
+import { MarkdownToolbar } from "@/shared/ui/MarkdownToolbar";
+import { SEOHead } from "@/features/site-settings/ui/SEOHead";
 import { api } from "@/shared/api/client";
 import { sanitizeHtml as secureSanitizeHtml } from "@/shared/lib/security/sanitize";
 import { useCategories } from "@/shared/api/queries";
@@ -148,7 +141,7 @@ export default function PostEditorPage() {
       if (!isConfirmed) return;
     }
 
-    setContent(template.content);
+    setContentWithHistory(template.content);
   };
 
   // Sync post data to form and update saved snapshot
@@ -288,7 +281,11 @@ export default function PostEditorPage() {
           fd,
         );
         const markdown = `![${file.name}](${res.url}?align=center&width=${res.width}&height=${res.height})\n`;
-        setContent((prev) => prev.replace(placeholder, markdown));
+        setContent((prev) => {
+          const next = prev.replace(placeholder, markdown);
+          pushHistory(next);
+          return next;
+        });
       } catch {
         setContent((prev) => prev.replace(placeholder, ""));
         setError(t("upload_failed"));
@@ -296,7 +293,7 @@ export default function PostEditorPage() {
         setIsUploading(false);
       }
     },
-    [content, t],
+    [content, pushHistory, t],
   );
 
   const handlePaste = useCallback(
@@ -342,13 +339,15 @@ export default function PostEditorPage() {
 
       const mod = e.metaKey || e.ctrlKey;
 
-      // Ctrl/Cmd+Z = undo, Ctrl/Cmd+Shift+Z = redo
-      if (mod && e.key === "z" && !e.shiftKey) {
+      const keyLower = e.key.toLowerCase();
+
+      // Ctrl/Cmd+Z = undo, Ctrl/Cmd+Shift+Z or Ctrl/Cmd+Y = redo (Shift+z produces uppercase "Z")
+      if (mod && keyLower === "z" && !e.shiftKey) {
         e.preventDefault();
         handleUndo();
         return;
       }
-      if (mod && e.key === "z" && e.shiftKey) {
+      if (mod && ((keyLower === "z" && e.shiftKey) || keyLower === "y")) {
         e.preventDefault();
         handleRedo();
         return;
@@ -473,10 +472,10 @@ export default function PostEditorPage() {
         <Button
           variant="ghost"
           size="sm"
-          onClick={() => {
-            // Confirm before navigating away with unsaved changes
+          onClick={async () => {
+            // Confirm via accessible ConfirmModal before navigating away with unsaved changes
             if (isDirtyRef.current) {
-              const confirmed = window.confirm(t("editor_unsaved_confirm"));
+              const confirmed = await confirm(t("editor_unsaved_confirm"));
               if (!confirmed) return;
             }
             void navigate(-1);
@@ -519,9 +518,11 @@ export default function PostEditorPage() {
           {t("editor_image_uploading")}
         </div>
       )}
-      <div className="border-border flex border-b">
+      <div className="border-border flex border-b" role="tablist">
         <button
           type="button"
+          role="tab"
+          aria-selected={viewMode === "edit"}
           onClick={() => {
             setViewMode("edit");
           }}
@@ -532,6 +533,8 @@ export default function PostEditorPage() {
         </button>
         <button
           type="button"
+          role="tab"
+          aria-selected={viewMode === "preview"}
           onClick={() => {
             setViewMode("preview");
           }}
@@ -545,10 +548,12 @@ export default function PostEditorPage() {
       <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
         <Input
           placeholder={t("editor_title_placeholder")}
+          aria-label={t("editor_title_placeholder")}
           value={title}
           onChange={(e) => {
             setTitle(e.target.value);
           }}
+          autoFocus={!id}
           className="min-w-0 flex-1 text-lg font-bold"
         />
         <div className="flex gap-3">
@@ -643,11 +648,11 @@ export default function PostEditorPage() {
             }}
             className="flex-1"
           />
-          <label className="border-border text-text hover:bg-background inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border px-2 py-1.5 text-xs">
+          <label className="border-border text-text hover:bg-background inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border px-2 py-1.5 text-xs focus-within:ring-2 focus-within:ring-[var(--color-primary)]">
             <input
               type="file"
               accept="image/*"
-              className="hidden"
+              className="sr-only"
               onChange={handleCoverUpload}
               disabled={isCoverUploading}
             />

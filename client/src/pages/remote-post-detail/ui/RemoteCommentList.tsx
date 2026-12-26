@@ -43,12 +43,13 @@ function CommentContent({ content, isDeleted }: { content: string; isDeleted: bo
       </p>
       {needsExpansion && (
         <button
+          type="button"
           onClick={() => {
             setIsExpanded(!isExpanded);
           }}
           className="mt-1 text-xs text-[var(--color-primary)] hover:underline focus:outline-none"
         >
-          {isExpanded ? t("comment_show_less") || "접기" : t("comment_show_more") || "더 보기"}
+          {isExpanded ? t("comment_show_less") : t("comment_show_more")}
         </button>
       )}
     </div>
@@ -183,7 +184,7 @@ export function RemoteCommentList({ remotePostId }: { remotePostId: string }) {
                 }}
                 disabled={isLoading}
               >
-                {isLoading ? "..." : t("comment_load_more") || "더보기"}
+                {isLoading ? "..." : t("comment_load_more")}
               </Button>
             </div>
           )}

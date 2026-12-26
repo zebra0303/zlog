@@ -10,6 +10,8 @@
   --color-primary-light: #a29bfe;
   --color-accent: rgba(108, 92, 231, 0.1);
   --color-accent-foreground: #6c5ce7;
+  /* Dedicated high-contrast foreground highlight token (likes, warnings) separate from --color-accent hover tint */
+  --color-highlight: #e11d48;
   --color-background: #faf9ff;
   --color-foreground: #1a1a2e;
   --color-surface: #ffffff;
@@ -51,6 +53,7 @@
   /* Dark mode accent */
   --color-accent: rgba(162, 155, 254, 0.15);
   --color-accent-foreground: #a29bfe;
+  --color-highlight: #fb7185;
 
   /* Dark mode semantic mappings */
   --color-card: var(--color-surface);
@@ -72,6 +75,20 @@
 
 html {
   scroll-behavior: smooth;
+}
+
+/* Respect user reduced-motion preference for WCAG 2.1 accessibility */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 body {

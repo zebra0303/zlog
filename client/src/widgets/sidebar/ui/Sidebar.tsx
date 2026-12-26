@@ -3,12 +3,14 @@ import { Folder } from "lucide-react";
 import { Card, CardContent, DefaultAvatar, Badge, Skeleton } from "@/shared/ui";
 import { useCategories, useProfile } from "@/shared/api/queries";
 import { useI18n } from "@/shared/i18n";
+import { useAuthStore } from "@/features/auth/model/store";
 import { VisitorStats } from "@/features/visitor-analytics/ui";
 
 export function Sidebar() {
   // Shared hooks — deduplicate /profile and /categories requests via react-query cache
   const { data: profile, isLoading: isLoadingProfile } = useProfile();
   const { data: categories = [], isLoading: isLoadingCategories } = useCategories();
+  const { isAuthenticated } = useAuthStore();
   const { t } = useI18n();
 
   return (
@@ -35,6 +37,8 @@ export function Sidebar() {
                   <img
                     src={profile.avatarUrl}
                     alt={profile.displayName}
+                    width={80}
+                    height={80}
                     className="h-20 w-20 rounded-full object-cover"
                   />
                 ) : (
@@ -73,7 +77,10 @@ export function Sidebar() {
                   </span>
                 </div>
               </div>
-              <VisitorStats className="mt-3 border-t border-[var(--color-border)] pt-3" />
+              <VisitorStats
+                isAuthenticated={isAuthenticated}
+                className="mt-3 border-t border-[var(--color-border)] pt-3"
+              />
             </CardContent>
           </Card>
         )

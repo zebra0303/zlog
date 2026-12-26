@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { processUploadedImage, generateThumbnail } from "../lib/image/processor.js";
+import sharp from "sharp";
+import { processUploadedImage } from "../lib/image/processor.js";
 
 // Mock sharp
 const mockToFile = vi.fn();
@@ -39,7 +40,7 @@ describe("Image Processor", () => {
     vi.clearAllMocks();
   });
 
-  it("should process uploaded image correctly", async () => {
+  it("should process uploaded image with limitInputPixels guard", async () => {
     const buffer = Buffer.from("fake-image-data");
     const result = await processUploadedImage(buffer);
 
@@ -49,16 +50,8 @@ describe("Image Processor", () => {
     expect(result.height).toBe(800);
     expect(result.format).toBe("webp");
 
+    expect(sharp).toHaveBeenCalledWith(buffer, { limitInputPixels: 25_000_000 });
     expect(mockWebp).toHaveBeenCalledWith({ quality: 80 });
     expect(mockToFile).toHaveBeenCalled();
-  });
-
-  it("should generate thumbnail correctly", async () => {
-    const buffer = Buffer.from("fake-image-data");
-    const originalId = "test-id";
-    const result = await generateThumbnail(buffer, originalId);
-
-    expect(result).toMatch(/\/uploads\/images\/test-id_thumb\.webp$/);
-    // expect(mockResize).toHaveBeenCalledWith({ width: 400, height: 400, fit: "cover" }); // Mock logic is a bit simple, verify call structure if needed
   });
 });

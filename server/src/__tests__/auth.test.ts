@@ -203,15 +203,36 @@ describe("Auth API", () => {
       expect(data.error).toMatch(/^Too many login attempts\. Try again in \d+/);
     });
 
-    it("should not affect different IPs", async () => {
-      // Trigger lockout for one IP
-      for (let i = 0; i < 5; i++) {
-        await loginWithWrongPassword("10.0.0.1");
-      }
+    it("should not affect different IPs when TRUST_PROXY=true", async () => {
+      const prevTrustProxy = process.env.TRUST_PROXY;
+      try {
+        process.env.TRUST_PROXY = "true";
+        // Trigger lockout for one IP
+        for (let i = 0; i < 5; i++) {
+          await loginWithWrongPassword("10.0.0.1");
+        }
 
-      // Different IP should still work
-      const res = await loginWithCorrectPassword("10.0.0.2");
-      expect(res.status).toBe(200);
+        // Different IP should still work
+        const res = await loginWithCorrectPassword("10.0.0.2");
+        expect(res.status).toBe(200);
+      } finally {
+        process.env.TRUST_PROXY = prevTrustProxy;
+      }
+    });
+
+    it("should ignore spoofed X-Forwarded-For when TRUST_PROXY is disabled", async () => {
+      const prevTrustProxy = process.env.TRUST_PROXY;
+      try {
+        process.env.TRUST_PROXY = "false";
+        for (let i = 0; i < 5; i++) {
+          await loginWithWrongPassword(`198.51.100.${i + 1}`);
+        }
+        // Rotating X-Forwarded-For cannot bypass lockout when proxy headers are untrusted
+        const res = await loginWithWrongPassword("198.51.100.99");
+        expect(res.status).toBe(429);
+      } finally {
+        process.env.TRUST_PROXY = prevTrustProxy;
+      }
     });
   });
 });

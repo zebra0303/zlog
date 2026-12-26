@@ -19,6 +19,8 @@ export const owner = sqliteTable("owner", {
   avatarSizeBytes: integer("avatar_size_bytes"),
   blogTitle: text("blog_title"),
   blogDescription: text("blog_description"),
+  // Incremented on password/email changes to invalidate existing JWT sessions
+  tokenVersion: integer("token_version").default(0).notNull(),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });

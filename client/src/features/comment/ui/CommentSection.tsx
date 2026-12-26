@@ -3,8 +3,6 @@ import { MessageSquare, Link2, LogOut } from "lucide-react";
 import { Button, DefaultAvatar } from "@/shared/ui";
 import { api } from "@/shared/api/client";
 import { useI18n } from "@/shared/i18n";
-import { useSiteSettingsStore } from "@/features/site-settings/model/store";
-import { useAuthStore } from "@/features/auth/model/store";
 import { getVisitorId } from "@/shared/lib/visitorId";
 import type { CommentWithReplies, PaginatedResponse } from "@zlog/shared";
 import { CommentForm } from "./CommentForm";
@@ -13,13 +11,20 @@ import { commentApi } from "../api/commentApi";
 import { hasVisibleComments, getCommenter, clearCommenter, GoogleIcon } from "./helpers";
 import type { CommenterInfo } from "./types";
 
+interface CommentSectionProps {
+  postId: string;
+  /** Passed from page layer to keep comment feature decoupled from site-settings and auth features (FSD) */
+  commentMode?: string;
+  isAdmin?: boolean;
+  onCountChange?: (delta: number) => void;
+}
+
 export function CommentSection({
   postId,
+  commentMode = "sso_only",
+  isAdmin = false,
   onCountChange,
-}: {
-  postId: string;
-  onCountChange?: (delta: number) => void;
-}) {
+}: CommentSectionProps) {
   const [comments, setComments] = useState<CommentWithReplies[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   // Track fetch failure to show retry UI
@@ -32,8 +37,6 @@ export function CommentSection({
   });
   const [commenter, setCommenter] = useState<CommenterInfo | null>(getCommenter());
   const { t } = useI18n();
-  const commentMode = useSiteSettingsStore((s) => s.settings.comment_mode) ?? "sso_only";
-  const isAdmin = useAuthStore((s) => s.isAuthenticated);
 
   const fetchComments = useCallback(
     (currentPage = 1, isRefresh = false) => {
@@ -63,8 +66,7 @@ export function CommentSection({
   );
 
   useEffect(() => {
-    // Initial fetch on mount — safe to call setState here as it runs once per postId change
-    // eslint-disable-next-line react-hooks/set-state-in-effect
+    // Initial fetch on mount — runs once per postId change
     fetchComments(1, true);
   }, [fetchComments]);
   useEffect(() => {

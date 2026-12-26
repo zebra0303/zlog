@@ -11,6 +11,8 @@ mkdirSync(path.dirname(DB_PATH), { recursive: true });
 
 const sqlite: DatabaseType = new Database(DB_PATH);
 sqlite.pragma("journal_mode = WAL");
+// Prevent SQLITE_BUSY errors under concurrent read/write contention
+sqlite.pragma("busy_timeout = 5000");
 sqlite.pragma("foreign_keys = ON");
 
 export const db = drizzle(sqlite, { schema });
@@ -23,6 +25,8 @@ mkdirSync(path.dirname(ANALYTICS_DB_PATH), { recursive: true });
 
 const analyticsSqlite: DatabaseType = new Database(ANALYTICS_DB_PATH);
 analyticsSqlite.pragma("journal_mode = WAL");
+// Prevent SQLITE_BUSY errors under concurrent analytics writes
+analyticsSqlite.pragma("busy_timeout = 5000");
 
 export const analyticsDb = drizzle(analyticsSqlite, { schema: analyticsSchema });
 export { analyticsSqlite };

@@ -1,5 +1,5 @@
-const CACHE_NAME = "zlog-v7";
-const API_CACHE_NAME = "zlog-api-v7";
+const CACHE_NAME = "zlog-v8";
+const API_CACHE_NAME = "zlog-api-v8";
 const PRECACHE_URLS = [
   "/",
   "/favicons/favicon.svg",
@@ -7,14 +7,15 @@ const PRECACHE_URLS = [
   "/images/notfound.webp",
 ];
 const API_CACHE_MAX = 50;
+const STATIC_CACHE_MAX = 100;
 
-// Cacheable GET API patterns for stale-while-revalidate
+// Cacheable public GET API patterns for stale-while-revalidate.
+// Anchored to exact paths so admin subroutes (/access-logs) and /api/settings are never cached.
 const CACHEABLE_API_PATTERNS = [
-  /^\/api\/posts(\?|$)/, // Post list (pagination, category, tag)
-  /^\/api\/posts\/[^/]+/, // Individual post detail
-  /^\/api\/categories(\?|$)/, // Category list
-  /^\/api\/settings(\?|$)/, // Site settings (themes, metadata)
-  /^\/api\/profile(\?|$)/, // Blog owner profile (avatar, bio, etc.)
+  /^\/api\/posts$/, // Post list (pagination, category, tag)
+  /^\/api\/posts\/[^/]+$/, // Individual post detail (excludes /access-logs)
+  /^\/api\/categories$/, // Category list
+  /^\/api\/profile$/, // Blog owner profile (private responses skipped below)
 ];
 
 // Trim cache to max entries (LRU: oldest first)
@@ -26,13 +27,23 @@ async function trimCache(cacheName, maxEntries) {
   }
 }
 
-// Fetch from network and update API cache
+function isNonCacheableResponse(response) {
+  const cc = (response.headers.get("Cache-Control") || "").toLowerCase();
+  return cc.includes("private") || cc.includes("no-store");
+}
+
+// Fetch from network and update API cache only for public cacheable responses
 async function fetchAndCache(request) {
   const response = await fetch(request);
   if (response.ok) {
     const cache = await caches.open(API_CACHE_NAME);
-    await cache.put(request, response.clone());
-    trimCache(API_CACHE_NAME, API_CACHE_MAX);
+    if (isNonCacheableResponse(response)) {
+      // Never cache private/no-store admin responses and evict any stale public entry
+      await cache.delete(request, { ignoreVary: true });
+    } else {
+      await cache.put(request, response.clone());
+      void trimCache(API_CACHE_NAME, API_CACHE_MAX);
+    }
   }
   return response;
 }
@@ -64,6 +75,14 @@ async function handleApiRequest(request, event) {
     });
   }
 }
+
+// Allow client app to clear cached API responses on logout or 401 session expiration
+self.addEventListener("message", (event) => {
+  const data = event.data;
+  if (data === "CLEAR_API_CACHE" || (data && data.type === "CLEAR_API_CACHE")) {
+    event.waitUntil(caches.delete(API_CACHE_NAME).catch(() => {}));
+  }
+});
 
 // Install: precache core assets
 self.addEventListener("install", (event) => {
@@ -127,9 +146,11 @@ self.addEventListener("fetch", (event) => {
   event.respondWith(
     fetch(request)
       .then((response) => {
-        if (response.ok) {
+        if (response.ok && !isNonCacheableResponse(response)) {
           const clone = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+          caches.open(CACHE_NAME).then((cache) => {
+            void cache.put(request, clone).then(() => trimCache(CACHE_NAME, STATIC_CACHE_MAX));
+          });
         }
         return response;
       })

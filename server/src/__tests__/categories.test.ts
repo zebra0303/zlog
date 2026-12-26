@@ -196,6 +196,22 @@ describe("Categories API", () => {
       expect(postData.categoryId).toBe(target.id);
     });
 
+    it("should reject self-migration when targetCategoryId equals deleted category id", async () => {
+      createTestCategory({ name: "Other", slug: "other-self" });
+      const cat = createTestCategory({ name: "SelfCat", slug: "self-cat" });
+      createTestPost({ categoryId: cat.id, slug: "self-cat-post" });
+
+      const res = await app.request(`/api/categories/${cat.id}`, {
+        method: "DELETE",
+        headers: {
+          Cookie: `zlog_token=${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ targetCategoryId: cat.id }),
+      });
+      expect(res.status).toBe(400);
+    });
+
     it("should return 401 without auth", async () => {
       const cat = createTestCategory();
       const res = await app.request(`/api/categories/${cat.id}`, {

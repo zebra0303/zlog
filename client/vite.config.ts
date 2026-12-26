@@ -23,8 +23,9 @@ export default defineConfig(({ mode }) => {
         // Chunk splitting optimization for performance
         output: {
           manualChunks: {
-            "react-vendor": ["react", "react-dom", "react-router"],
-            // Removed unused @radix-ui/* packages from chunk split
+            "react-vendor": ["react", "react-dom", "react-dom/client", "react-router"],
+            // Keep state/query libraries in a stable cacheable vendor chunk
+            "query-vendor": ["@tanstack/react-query", "zustand"],
             "ui-vendor": ["lucide-react"],
             "markdown-vendor": [
               "remark-parse",

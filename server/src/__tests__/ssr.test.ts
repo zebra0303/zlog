@@ -42,8 +42,8 @@ describe("SSR handleSsr", () => {
       const html = handleSsr("/", url, INDEX_TEMPLATE, settings, "http://localhost:3000");
 
       expect(html).toContain('<link rel="preload" as="style"');
-      expect(html).toContain('<link rel="stylesheet"');
-      expect(html).toContain("pretendardvariable.min.css");
+      expect(html).toContain('<link rel="stylesheet" id="font-pretendard"');
+      expect(html).toContain("pretendardvariable-dynamic-subset.min.css");
       expect(html).toContain("crossorigin />");
     });
 

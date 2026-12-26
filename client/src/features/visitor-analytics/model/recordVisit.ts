@@ -1,12 +1,11 @@
 import { api } from "@/shared/api/client";
-import { useAuthStore } from "@/features/auth/model/store";
 
-export function recordVisit() {
-  const { isAuthenticated, isLoading } = useAuthStore.getState();
-  // Skip while auth is unresolved or when logged in as admin
-  if (isLoading || isAuthenticated) return;
+/**
+ * Record an anonymous site visit. Accepts auth state from caller to avoid cross-feature imports (FSD).
+ */
+export function recordVisit(isAuthenticated: boolean) {
+  if (isAuthenticated) return;
 
-  // Call API
   void api.post("/analytics/visit").catch(() => {
     // silently fail
   });

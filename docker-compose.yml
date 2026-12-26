@@ -13,6 +13,8 @@ services:
     environment:
       - NODE_ENV=production
       - DB_PATH=/app/data/zlog.db
+      - ANALYTICS_DB_PATH=/app/data/analytics.db
+      - TRUST_PROXY=${TRUST_PROXY:-false}
       - PORT=3000
     healthcheck:
       test:
@@ -42,15 +44,22 @@ services:
     container_name: zlog-backup
     profiles: [backup]
     volumes:
-      - ./docker-data/db:/data:ro
+      # Mount read-write so SQLite WAL shared-memory (-shm) can be opened safely by .backup
+      - ./docker-data/db:/data
       - ./docker-data/backups:/backups
     entrypoint: /bin/sh
-    # Use sqlite3 online backup API instead of raw cp to avoid corrupting active WAL databases
+    # Use sqlite3 online backup API for both main and analytics WAL databases
     command: >
       -c 'apk add --no-cache sqlite >/dev/null 2>&1 && while true; do
-        BACKUP_FILE="/backups/zlog-$(date +%Y%m%d_%H%M%S).db";
+        TS="$$(date +%Y%m%d_%H%M%S)";
+        BACKUP_FILE="/backups/zlog-$$TS.db";
         sqlite3 /data/zlog.db ".backup '\''$$BACKUP_FILE'\''";
         echo "Backup created: $$BACKUP_FILE";
+        if [ -f /data/analytics.db ]; then
+          ANALYTICS_BACKUP="/backups/analytics-$$TS.db";
+          sqlite3 /data/analytics.db ".backup '\''$$ANALYTICS_BACKUP'\''";
+          echo "Backup created: $$ANALYTICS_BACKUP";
+        fi;
         find /backups -name "*.db" -mtime +7 -delete;
         sleep 86400;
       done'

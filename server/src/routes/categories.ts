@@ -39,7 +39,7 @@ categoriesRoute.get("/", optionalAuthMiddleware, (c) => {
     }
   }
 
-  // Batch: follower counts per category (single query)
+  // Batch: active follower counts per category (single query)
   const followerCountMap = new Map<string, number>();
   if (catIds.length > 0) {
     const rows = db
@@ -48,7 +48,9 @@ categoriesRoute.get("/", optionalAuthMiddleware, (c) => {
         count: sql<number>`count(*)`,
       })
       .from(schema.subscribers)
-      .where(inArray(schema.subscribers.categoryId, catIds))
+      .where(
+        and(inArray(schema.subscribers.categoryId, catIds), eq(schema.subscribers.isActive, true)),
+      )
       .groupBy(schema.subscribers.categoryId)
       .all();
     for (const r of rows) {
@@ -94,7 +96,7 @@ categoriesRoute.get("/:slug", optionalAuthMiddleware, (c) => {
   const followerCountResult = db
     .select({ count: sql<number>`count(*)` })
     .from(schema.subscribers)
-    .where(eq(schema.subscribers.categoryId, cat.id))
+    .where(and(eq(schema.subscribers.categoryId, cat.id), eq(schema.subscribers.isActive, true)))
     .get();
 
   return c.json({
@@ -185,7 +187,16 @@ categoriesRoute.put("/:id", authMiddleware, async (c) => {
   if (body.isPublic !== undefined) updateData.isPublic = body.isPublic;
   if (body.sortOrder !== undefined) updateData.sortOrder = body.sortOrder;
 
-  db.update(schema.categories).set(updateData).where(eq(schema.categories.id, id)).run();
+  db.transaction((tx) => {
+    tx.update(schema.categories).set(updateData).where(eq(schema.categories.id, id)).run();
+    // Deactivate federation subscribers immediately when a category becomes secret
+    if (body.isPublic === false) {
+      tx.update(schema.subscribers)
+        .set({ isActive: false })
+        .where(eq(schema.subscribers.categoryId, id))
+        .run();
+    }
+  });
   const result = db.select().from(schema.categories).where(eq(schema.categories.id, id)).get();
   return c.json(result);
 });
@@ -197,53 +208,94 @@ categoriesRoute.delete("/:id", authMiddleware, async (c) => {
     return c.json({ error: "Category not found." }, 404);
   }
 
-  // Guard: cannot delete the last remaining category
-  const totalCategories =
-    db
-      .select({ count: sql<number>`count(*)` })
-      .from(schema.categories)
-      .get()?.count ?? 0;
-  if (totalCategories <= 1) {
-    return c.json({ error: "Cannot delete the last category.", code: "LAST_CATEGORY" }, 400);
+  const body = (await c.req.json().catch(() => ({}))) as { targetCategoryId?: string };
+
+  // Validate post count, migration target, and delete atomically inside a transaction
+  const outcome = db.transaction(
+    (
+      tx,
+    ):
+      | { ok: true }
+      | {
+          ok: false;
+          status: 400 | 404 | 409;
+          payload: Record<string, unknown>;
+        } => {
+      // Guard: cannot delete the last remaining category
+      const totalCategories =
+        tx
+          .select({ count: sql<number>`count(*)` })
+          .from(schema.categories)
+          .get()?.count ?? 0;
+      if (totalCategories <= 1) {
+        return {
+          ok: false,
+          status: 400,
+          payload: { error: "Cannot delete the last category.", code: "LAST_CATEGORY" },
+        };
+      }
+
+      // Count posts in this category (all statuses, not just published)
+      const postCount =
+        tx
+          .select({ count: sql<number>`count(*)` })
+          .from(schema.posts)
+          .where(eq(schema.posts.categoryId, id))
+          .get()?.count ?? 0;
+
+      if (postCount > 0) {
+        const targetCategoryId = body.targetCategoryId;
+        if (!targetCategoryId) {
+          return {
+            ok: false,
+            status: 409,
+            payload: {
+              error: "Posts exist. Provide targetCategoryId.",
+              code: "POSTS_EXIST",
+              postCount,
+            },
+          };
+        }
+
+        // Prevent self-migration which would nullify categoryId on CASCADE delete
+        if (targetCategoryId === id) {
+          return {
+            ok: false,
+            status: 400,
+            payload: {
+              error: "Target category must be different from the category being deleted.",
+            },
+          };
+        }
+
+        const target = tx
+          .select()
+          .from(schema.categories)
+          .where(eq(schema.categories.id, targetCategoryId))
+          .get();
+        if (!target) {
+          return {
+            ok: false,
+            status: 404,
+            payload: { error: "Target category not found." },
+          };
+        }
+
+        tx.update(schema.posts)
+          .set({ categoryId: targetCategoryId })
+          .where(eq(schema.posts.categoryId, id))
+          .run();
+      }
+
+      tx.delete(schema.categories).where(eq(schema.categories.id, id)).run();
+      return { ok: true };
+    },
+  );
+
+  if (!outcome.ok) {
+    return c.json(outcome.payload, outcome.status);
   }
 
-  // Count posts in this category (all statuses, not just published)
-  const postCount =
-    db
-      .select({ count: sql<number>`count(*)` })
-      .from(schema.posts)
-      .where(eq(schema.posts.categoryId, id))
-      .get()?.count ?? 0;
-
-  if (postCount > 0) {
-    // Require targetCategoryId to move posts before deletion
-    const body = (await c.req.json().catch(() => ({}))) as { targetCategoryId?: string };
-    const targetCategoryId = body.targetCategoryId;
-    if (!targetCategoryId) {
-      return c.json(
-        { error: "Posts exist. Provide targetCategoryId.", code: "POSTS_EXIST", postCount },
-        409,
-      );
-    }
-
-    // Validate target category exists and is different
-    const target = db
-      .select()
-      .from(schema.categories)
-      .where(eq(schema.categories.id, targetCategoryId))
-      .get();
-    if (!target) {
-      return c.json({ error: "Target category not found." }, 404);
-    }
-
-    // Move all posts to the target category
-    db.update(schema.posts)
-      .set({ categoryId: targetCategoryId })
-      .where(eq(schema.posts.categoryId, id))
-      .run();
-  }
-
-  db.delete(schema.categories).where(eq(schema.categories.id, id)).run();
   return c.json({ message: "Category has been deleted." });
 });
 
