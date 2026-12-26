@@ -19,6 +19,8 @@ function getProcessor() {
       { unified },
       remarkParse,
       remarkGfm,
+      remarkCjkFriendly,
+      remarkCjkFriendlyGfmStrikethrough,
       remarkRehype,
       rehypeHighlight,
       rehypeRaw,
@@ -28,6 +30,9 @@ function getProcessor() {
       import("unified"),
       import("remark-parse").then((m) => m.default),
       import("remark-gfm").then((m) => m.default),
+      // Use parseOnly CJK extensions to support punctuation adjacent to Korean/CJK characters without bundling serializers
+      import("remark-cjk-friendly/parseOnly").then((m) => m.default),
+      import("remark-cjk-friendly-gfm-strikethrough/parseOnly").then((m) => m.default),
       import("remark-rehype").then((m) => m.default),
       import("rehype-highlight").then((m) => m.default),
       import("rehype-raw").then((m) => m.default),
@@ -61,14 +66,19 @@ function getProcessor() {
       },
     };
 
-    return unified()
-      .use(remarkParse)
-      .use(remarkGfm)
-      .use(remarkRehype, { allowDangerousHtml: true })
-      .use(rehypeRaw)
-      .use(rehypeSanitize, sanitizeSchema)
-      .use(rehypeHighlight, { detect: true })
-      .use(rehypeStringify);
+    return (
+      unified()
+        .use(remarkParse)
+        .use(remarkGfm)
+        // Register after remarkGfm and before remarkRehype so CJK emphasis and GFM strikethrough rules apply
+        .use(remarkCjkFriendly)
+        .use(remarkCjkFriendlyGfmStrikethrough)
+        .use(remarkRehype, { allowDangerousHtml: true })
+        .use(rehypeRaw)
+        .use(rehypeSanitize, sanitizeSchema)
+        .use(rehypeHighlight, { detect: true })
+        .use(rehypeStringify)
+    );
   })();
   return processorPromise;
 }

@@ -102,4 +102,53 @@ describe("Markdown Parser", () => {
     expect(html).toContain("number");
     expect(html).toContain("color");
   });
+
+  // Verify CJK-friendly emphasis parsing when punctuation touches Korean particles without spaces
+  it("should parse bold emphasis wrapping quoted text followed directly by Korean particles", async () => {
+    const markdown = [
+      '**"외부 인터넷 정보나 업계의 유행어를 전혀 참고하지 말고, 오직 컴퓨터 공학의 제1원리(First Principles)와 자체 추론 엔진만으로 미래의 운영체제(OS)가 어떻게 진화할지 예측해 달라"**고 요청했다.',
+      "",
+      "**'정적인 자원 관리자'에서 '인간의 의도를 코드로 굳혀나가는 살아있는 개인 런타임'**으로 탈바꿈한다.",
+    ].join("\n");
+    const html = await parseMarkdown(markdown);
+
+    expect(html).toContain(
+      '<strong>"외부 인터넷 정보나 업계의 유행어를 전혀 참고하지 말고, 오직 컴퓨터 공학의 제1원리(First Principles)와 자체 추론 엔진만으로 미래의 운영체제(OS)가 어떻게 진화할지 예측해 달라"</strong>고',
+    );
+    expect(html).toContain(
+      "<strong>'정적인 자원 관리자'에서 '인간의 의도를 코드로 굳혀나가는 살아있는 개인 런타임'</strong>으로",
+    );
+    expect(html).not.toContain("**");
+  });
+
+  it("should parse bold, italic, and strikethrough with parentheses or quotes adjacent to Korean text", async () => {
+    const markdown = [
+      "**나만의 연속된 작업 공간(Personal Sovereign Mesh)**으로 존재한다.",
+      '*"총 124만 원 결제할까요?"*라고 물으면',
+      '~~"기존 방식"~~은 사라지고 ~~구버전(legacy)~~도 대체된다.',
+      '한국어**"인용구"**와 함께 사용된다.',
+    ].join("\n\n");
+    const html = await parseMarkdown(markdown);
+
+    expect(html).toContain("<strong>나만의 연속된 작업 공간(Personal Sovereign Mesh)</strong>으로");
+    expect(html).toContain('<em>"총 124만 원 결제할까요?"</em>라고');
+    expect(html).toContain('<del>"기존 방식"</del>은');
+    expect(html).toContain("<del>구버전(legacy)</del>도");
+    expect(html).toContain('한국어<strong>"인용구"</strong>와');
+  });
+
+  it("should preserve literal emphasis markers inside inline code and fenced code blocks", async () => {
+    const markdown = [
+      '인라인 코드 `**"코드 안 강조"**고`는 그대로 유지된다.',
+      "",
+      "```markdown",
+      '**"코드 블록 내부"**으로',
+      "```",
+    ].join("\n");
+    const html = await parseMarkdown(markdown);
+
+    expect(html).toContain('<code>**"코드 안 강조"**고</code>');
+    expect(html).not.toContain('<strong>"코드 안 강조"</strong>');
+    expect(html).not.toContain('<strong>"코드 블록 내부"</strong>');
+  });
 });

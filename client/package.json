@@ -30,6 +30,8 @@
     "rehype-raw": "^7.0.0",
     "rehype-sanitize": "^6.0.0",
     "rehype-stringify": "^10.0.0",
+    "remark-cjk-friendly": "^2.3.6",
+    "remark-cjk-friendly-gfm-strikethrough": "^2.3.5",
     "remark-gfm": "^4.0.0",
     "remark-parse": "^11.0.0",
     "remark-rehype": "^11.0.0",
