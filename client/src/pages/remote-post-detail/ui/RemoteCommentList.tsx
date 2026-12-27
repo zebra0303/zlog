@@ -146,7 +146,7 @@ export function RemoteCommentList({ remotePostId }: { remotePostId: string }) {
   }, [fetchComments]);
 
   return (
-    <div className="mt-8 border-t border-[var(--color-border)] pt-8">
+    <div id="comments" className="mt-8 border-t border-[var(--color-border)] pt-8">
       <h3 className="mb-4 flex items-center gap-2 text-lg font-semibold text-[var(--color-text)]">
         <MessageSquare className="h-5 w-5" />
         {t("comment_title")}

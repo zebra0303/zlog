@@ -97,6 +97,11 @@ describe("PostDetailPage (Plan A editorial layout)", () => {
     expect(header.compareDocumentPosition(cover) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(cover.compareDocumentPosition(bodyCard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
+    // Article fills the wider desktop rail alongside the lg sticky TOC card without max-w-3xl cramping
+    const article = container.querySelector("article");
+    expect(article).not.toBeNull();
+    expect(article).not.toHaveClass("max-w-3xl");
+
     // TOC renders for 2+ headings
     expect(screen.getAllByRole("link", { name: "Section 1" }).length).toBeGreaterThanOrEqual(1);
   });

@@ -519,4 +519,5 @@ export const ko: Record<TranslationKeys, string> = {
   post_prev: "이전 글",
   post_next: "다음 글",
   toc_title: "목차",
+  toc_scroll_top: "맨 위로",
 };

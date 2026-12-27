@@ -514,6 +514,7 @@ export const en = {
   post_prev: "Previous",
   post_next: "Next",
   toc_title: "Contents",
+  toc_scroll_top: "Top",
 };
 
 export type TranslationKeys = keyof typeof en;

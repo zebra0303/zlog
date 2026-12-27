@@ -1,5 +1,5 @@
-import { describe, it, expect } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { describe, it, expect, vi } from "vitest";
+import { render, screen, fireEvent } from "@testing-library/react";
 import {
   extractTocItems,
   TableOfContentsSidebar,
@@ -29,7 +29,10 @@ describe("TableOfContents", () => {
     expect(extractTocItems("<p>Just a paragraph</p>")).toEqual([]);
   });
 
-  it("renders desktop sticky TOC with active aria-current and hides when fewer than 2 items", () => {
+  it("renders desktop sticky TOC card from lg breakpoint with quick actions and hides when fewer than 2 items", () => {
+    const onScrollToComments = vi.fn();
+    const scrollToSpy = vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
+
     const { container, rerender } = render(
       <TableOfContentsSidebar
         items={[{ id: "only-one", text: "Only One", level: 2 }]}
@@ -47,16 +50,30 @@ describe("TableOfContents", () => {
         ]}
         activeId="details"
         title="Contents"
+        commentsLabel="Comments"
+        onScrollToComments={onScrollToComments}
+        scrollTopLabel="Top"
       />,
     );
+
+    const aside = container.querySelector("aside");
+    expect(aside).not.toBeNull();
+    expect(aside).toHaveClass("lg:block");
 
     const activeLink = screen.getByRole("link", { name: "Key Details" });
     expect(activeLink).toHaveAttribute("href", "#details");
     expect(activeLink).toHaveAttribute("aria-current", "location");
     expect(screen.getByRole("link", { name: "Introduction" })).not.toHaveAttribute("aria-current");
+
+    fireEvent.click(screen.getByRole("button", { name: "Comments" }));
+    expect(onScrollToComments).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Top" }));
+    expect(scrollToSpy).toHaveBeenCalledWith({ top: 0, behavior: "smooth" });
+    scrollToSpy.mockRestore();
   });
 
-  it("renders native collapsible details/summary mobile TOC with item count", () => {
+  it("renders native collapsible details/summary mobile TOC hidden from lg breakpoint with item count", () => {
     const { container } = render(
       <MobileTableOfContents
         items={[
@@ -70,6 +87,7 @@ describe("TableOfContents", () => {
 
     const details = container.querySelector("details");
     expect(details).not.toBeNull();
+    expect(details).toHaveClass("lg:hidden");
     expect(screen.getByText("Contents")).toBeInTheDocument();
     expect(screen.getByText("2")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Summary" })).toHaveAttribute("href", "#summary");

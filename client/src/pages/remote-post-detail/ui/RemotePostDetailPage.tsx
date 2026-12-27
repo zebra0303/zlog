@@ -178,8 +178,8 @@ export default function RemotePostDetailPage() {
 
   if (isLoading) {
     return (
-      <div className="mx-auto max-w-[1040px]">
-        <div className="max-w-3xl space-y-5">
+      <div className="flex w-full items-start gap-8">
+        <div className="min-w-0 flex-1 space-y-5">
           <Skeleton className="h-8 w-28 rounded-lg" />
           <div className="space-y-3">
             <Skeleton className="h-9 w-4/5" />
@@ -188,6 +188,13 @@ export default function RemotePostDetailPage() {
           <Skeleton className="aspect-[2/1] w-full rounded-2xl" />
           <div className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-6 sm:p-9">
             <Skeleton className="h-48 w-full" />
+          </div>
+        </div>
+        <div className="hidden w-64 shrink-0 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-5 lg:block">
+          <Skeleton className="mb-3 h-4 w-20" />
+          <div className="space-y-2">
+            <Skeleton className="h-4 w-full" />
+            <Skeleton className="h-4 w-5/6" />
           </div>
         </div>
       </div>
@@ -206,15 +213,18 @@ export default function RemotePostDetailPage() {
   const hasToc = tocItems.length >= 2;
   const heroAspectRatio = getHeroAspectRatio(post.coverImageWidth, post.coverImageHeight);
   const readingMinutes = estimateReadingTime(post.content);
+  const scrollToComments = () => {
+    document.getElementById("comments")?.scrollIntoView({ behavior: "smooth" });
+  };
 
   return (
-    <div className="mx-auto max-w-[1040px] min-w-0">
+    <div className="w-full min-w-0">
       <ReadingProgressBar />
       <SEOHead title={post.title} description={post.excerpt ?? undefined} />
 
-      {/* Plan A two-column editorial layout matching PostDetailPage */}
-      <div className={hasToc ? "flex items-start gap-10" : ""}>
-        <article className={`max-w-3xl min-w-0 flex-1 ${hasToc ? "" : "mx-auto"}`}>
+      {/* Full max-w-6xl two-column layout matching PostDetailPage */}
+      <div className={hasToc ? "flex items-start gap-8" : ""}>
+        <article className={hasToc ? "min-w-0 flex-1" : "mx-auto w-full max-w-4xl min-w-0"}>
           {/* Top utility bar */}
           <div className="mb-5 flex flex-wrap items-center justify-between gap-2" data-print-hide>
             <Button variant="ghost" size="sm" asChild>
@@ -340,7 +350,14 @@ export default function RemotePostDetailPage() {
           <RemoteCommentList remotePostId={post.id} />
         </article>
 
-        <TableOfContentsSidebar items={tocItems} activeId={activeTocId} title={t("toc_title")} />
+        <TableOfContentsSidebar
+          items={tocItems}
+          activeId={activeTocId}
+          title={t("toc_title")}
+          commentsLabel={t("comment_title")}
+          onScrollToComments={scrollToComments}
+          scrollTopLabel={t("toc_scroll_top")}
+        />
       </div>
     </div>
   );
