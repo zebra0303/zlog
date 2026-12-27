@@ -218,14 +218,18 @@ export default function PostDetailPage() {
 
   if (isLoading)
     return (
-      <div className="mx-auto flex max-w-[1040px] flex-col gap-5">
-        <Skeleton className="h-8 w-28 rounded-lg" />
-        <Skeleton className="aspect-[2/1] w-full rounded-2xl" />
-        <div className="max-w-3xl space-y-4 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-6 sm:p-9">
-          <Skeleton className="h-6 w-24 rounded-full" />
-          <Skeleton className="h-9 w-4/5" />
-          <Skeleton className="h-4 w-1/2" />
-          <Skeleton className="mt-6 h-48 w-full" />
+      <div className="mx-auto max-w-[1040px]">
+        <div className="max-w-3xl space-y-5">
+          <Skeleton className="h-8 w-28 rounded-lg" />
+          <div className="space-y-3">
+            <Skeleton className="h-6 w-24 rounded-full" />
+            <Skeleton className="h-9 w-4/5" />
+            <Skeleton className="h-4 w-1/2" />
+          </div>
+          <Skeleton className="aspect-[2/1] w-full rounded-2xl" />
+          <div className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-6 sm:p-9">
+            <Skeleton className="h-48 w-full" />
+          </div>
         </div>
       </div>
     );
@@ -256,231 +260,227 @@ export default function PostDetailPage() {
         tags={post.tags.map((tg) => tg.name)}
       />
 
-      {/* Top utility bar: back navigation, share actions, and admin actions */}
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2" data-print-hide>
-        <Button variant="ghost" size="sm" asChild>
-          <Link to={backTo}>
-            <ArrowLeft className="mr-1 h-4 w-4" aria-hidden="true" />
-            {t("post_go_list")}
-          </Link>
-        </Button>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => {
-              void navigator.clipboard.writeText(postUrl).then(() => {
-                setCopied(true);
-                setTimeout(() => {
-                  setCopied(false);
-                }, 2000);
-              });
-            }}
-            className="border-border bg-surface text-text-secondary hover:border-primary hover:text-primary inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-semibold shadow-xs transition-colors"
-          >
-            {copied ? (
-              <Check className="h-3.5 w-3.5" aria-hidden="true" />
-            ) : (
-              <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
-            )}
-            {copied ? t("share_copied") : t("share_copy_link")}
-          </button>
-          {typeof navigator.share === "function" ? (
-            <button
-              type="button"
-              onClick={() => {
-                void navigator.share({
-                  title: post.title,
-                  text: post.excerpt ?? post.title,
-                  url: postUrl,
-                });
-              }}
-              className="border-border bg-surface text-text-secondary hover:border-primary hover:text-primary inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-semibold shadow-xs transition-colors"
-            >
-              <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
-              {t("share_native")}
-            </button>
-          ) : (
-            <>
-              <a
-                href={`https://twitter.com/intent/tweet?url=${encodeURIComponent(postUrl)}&text=${encodeURIComponent(post.title)}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label={t("share_on_x")}
-                className="border-border bg-surface text-text-secondary hover:border-primary hover:text-primary inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold shadow-xs transition-colors"
-              >
-                X
-              </a>
-              <a
-                href={`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(postUrl)}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label={t("share_on_facebook")}
-                className="border-border bg-surface text-text-secondary hover:border-primary hover:text-primary inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold shadow-xs transition-colors"
-              >
-                Facebook
-              </a>
-              <a
-                href={`https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(postUrl)}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label={t("share_on_linkedin")}
-                className="border-border bg-surface text-text-secondary hover:border-primary hover:text-primary inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold shadow-xs transition-colors"
-              >
-                LinkedIn
-              </a>
-            </>
-          )}
-          {isAuthenticated && (
-            <>
-              <Button variant="outline" size="sm" asChild>
-                <Link to={`/write/${post.id}`} state={{ from: backTo }}>
-                  <Edit className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
-                  {t("post_edit")}
-                </Link>
-              </Button>
-              <Button variant="destructive" size="sm" onClick={handleDelete}>
-                <Trash2 className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
-                {t("post_delete")}
-              </Button>
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* Plan B hero cover placed prominently above the editorial article and sticky TOC */}
-      {post.coverImage && (
-        <div
-          className="mb-6 overflow-hidden rounded-2xl border border-[var(--color-border)]/80 shadow-md"
-          style={{ aspectRatio: heroAspectRatio }}
-        >
-          <LazyImage
-            src={post.coverImage}
-            alt={post.title}
-            className="h-full w-full"
-            style={{ aspectRatio: heroAspectRatio, height: "100%" }}
-            objectFit="cover"
-            priority={true}
-          />
-        </div>
-      )}
-
-      {/* Two-column editorial layout: optimal 768px reading measure + non-overlapping sticky right TOC */}
+      {/* Plan A two-column editorial layout: 768px reading rail + non-overlapping sticky right TOC */}
       <div className={hasToc ? "flex items-start gap-10" : ""}>
         <article className={`max-w-3xl min-w-0 flex-1 ${hasToc ? "" : "mx-auto"}`}>
-          <Card className="rounded-2xl shadow-sm">
-            <CardContent className="p-5 sm:p-9">
-              {/* Magazine-style header inside the article card */}
-              <header className="mb-7 border-b border-[var(--color-border)]/80 pb-6">
-                <div className="mb-3 flex flex-wrap items-center gap-2">
-                  {post.category && (
-                    <Link to={`/category/${post.category.slug}`}>
-                      <Badge
-                        variant="secondary"
-                        className="bg-[var(--color-primary)]/10 text-[var(--color-primary)] transition-colors hover:bg-[var(--color-primary)]/20"
-                      >
-                        <Folder className="mr-1 h-3 w-3" aria-hidden="true" />
-                        {post.category.name}
-                      </Badge>
+          {/* Top utility bar: back navigation, share actions, and admin actions */}
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-2" data-print-hide>
+            <Button variant="ghost" size="sm" asChild>
+              <Link to={backTo}>
+                <ArrowLeft className="mr-1 h-4 w-4" aria-hidden="true" />
+                {t("post_go_list")}
+              </Link>
+            </Button>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard.writeText(postUrl).then(() => {
+                    setCopied(true);
+                    setTimeout(() => {
+                      setCopied(false);
+                    }, 2000);
+                  });
+                }}
+                className="border-border bg-surface text-text-secondary hover:border-primary hover:text-primary inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-semibold shadow-xs transition-colors"
+              >
+                {copied ? (
+                  <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                {copied ? t("share_copied") : t("share_copy_link")}
+              </button>
+              {typeof navigator.share === "function" ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.share({
+                      title: post.title,
+                      text: post.excerpt ?? post.title,
+                      url: postUrl,
+                    });
+                  }}
+                  className="border-border bg-surface text-text-secondary hover:border-primary hover:text-primary inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-semibold shadow-xs transition-colors"
+                >
+                  <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  {t("share_native")}
+                </button>
+              ) : (
+                <>
+                  <a
+                    href={`https://twitter.com/intent/tweet?url=${encodeURIComponent(postUrl)}&text=${encodeURIComponent(post.title)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label={t("share_on_x")}
+                    className="border-border bg-surface text-text-secondary hover:border-primary hover:text-primary inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold shadow-xs transition-colors"
+                  >
+                    X
+                  </a>
+                  <a
+                    href={`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(postUrl)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label={t("share_on_facebook")}
+                    className="border-border bg-surface text-text-secondary hover:border-primary hover:text-primary inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold shadow-xs transition-colors"
+                  >
+                    Facebook
+                  </a>
+                  <a
+                    href={`https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(postUrl)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label={t("share_on_linkedin")}
+                    className="border-border bg-surface text-text-secondary hover:border-primary hover:text-primary inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold shadow-xs transition-colors"
+                  >
+                    LinkedIn
+                  </a>
+                </>
+              )}
+              {isAuthenticated && (
+                <>
+                  <Button variant="outline" size="sm" asChild>
+                    <Link to={`/write/${post.id}`} state={{ from: backTo }}>
+                      <Edit className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
+                      {t("post_edit")}
                     </Link>
-                  )}
-                  <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--color-text-secondary)]">
-                    <Clock className="h-3.5 w-3.5" aria-hidden="true" />
-                    {t("reading_time_min", { min: String(readingMinutes) })}
-                  </span>
-                </div>
+                  </Button>
+                  <Button variant="destructive" size="sm" onClick={handleDelete}>
+                    <Trash2 className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
+                    {t("post_delete")}
+                  </Button>
+                </>
+              )}
+            </div>
+          </div>
 
-                <h1 className="post-headline mb-3.5 text-2xl leading-tight font-extrabold tracking-tight text-[var(--color-text)] sm:text-3xl md:text-[2rem]">
-                  {post.title}
-                </h1>
+          {/* Plan A editorial header placed cleanly above cover image and body card */}
+          <header className="mb-6">
+            <div className="mb-3 flex flex-wrap items-center gap-2">
+              {post.category && (
+                <Link to={`/category/${post.category.slug}`}>
+                  <Badge
+                    variant="secondary"
+                    className="bg-[var(--color-primary)]/10 text-[var(--color-primary)] transition-colors hover:bg-[var(--color-primary)]/20"
+                  >
+                    <Folder className="mr-1 h-3 w-3" aria-hidden="true" />
+                    {post.category.name}
+                  </Badge>
+                </Link>
+              )}
+              <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--color-text-secondary)]">
+                <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                {t("reading_time_min", { min: String(readingMinutes) })}
+              </span>
+            </div>
 
-                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-xs text-[var(--color-text-secondary)] sm:text-sm">
-                  <span className="inline-flex items-center gap-1">
-                    <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
-                    {formatDate(post.createdAt)}
-                  </span>
-                  {new Date(post.updatedAt).getTime() - new Date(post.createdAt).getTime() >
-                    60000 && (
-                    <span
-                      className="inline-flex items-center gap-1 text-xs"
-                      title={new Date(post.updatedAt).toLocaleString()}
-                    >
-                      ({t("post_updated")} {formatDate(post.updatedAt)})
-                    </span>
-                  )}
+            <h1 className="post-headline mb-3.5 text-2xl leading-tight font-extrabold tracking-tight text-[var(--color-text)] sm:text-3xl md:text-[2rem]">
+              {post.title}
+            </h1>
+
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-xs text-[var(--color-text-secondary)] sm:text-sm">
+              <span className="inline-flex items-center gap-1">
+                <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
+                {formatDate(post.createdAt)}
+              </span>
+              {new Date(post.updatedAt).getTime() - new Date(post.createdAt).getTime() > 60000 && (
+                <span
+                  className="inline-flex items-center gap-1 text-xs"
+                  title={new Date(post.updatedAt).toLocaleString()}
+                >
+                  ({t("post_updated")} {formatDate(post.updatedAt)})
+                </span>
+              )}
+              <span aria-hidden="true" className="opacity-50">
+                ·
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                {post.viewCount.toLocaleString()}
+              </span>
+              {localCommentCount > 0 && (
+                <>
                   <span aria-hidden="true" className="opacity-50">
                     ·
                   </span>
-                  <span className="inline-flex items-center gap-1">
-                    <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                    {post.viewCount.toLocaleString()}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      document.getElementById("comments")?.scrollIntoView({
+                        behavior: "smooth",
+                      })
+                    }
+                    className="inline-flex items-center gap-1 transition-colors hover:text-[var(--color-primary)]"
+                  >
+                    <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                    {localCommentCount.toLocaleString()}
+                  </button>
+                </>
+              )}
+              {localLikeCount > 0 && (
+                <>
+                  <span aria-hidden="true" className="opacity-50">
+                    ·
                   </span>
-                  {localCommentCount > 0 && (
-                    <>
-                      <span aria-hidden="true" className="opacity-50">
-                        ·
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          document.getElementById("comments")?.scrollIntoView({
-                            behavior: "smooth",
-                          })
-                        }
-                        className="inline-flex items-center gap-1 transition-colors hover:text-[var(--color-primary)]"
-                      >
-                        <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                        {localCommentCount.toLocaleString()}
-                      </button>
-                    </>
-                  )}
-                  {localLikeCount > 0 && (
-                    <>
-                      <span aria-hidden="true" className="opacity-50">
-                        ·
-                      </span>
-                      {/* Use high-contrast --color-highlight token instead of translucent --color-accent */}
-                      <span
-                        className={`inline-flex items-center gap-1 ${isLiked ? "font-semibold text-[var(--color-highlight)]" : ""}`}
-                      >
-                        <Heart
-                          className={`h-3.5 w-3.5 ${isLiked ? "fill-current" : ""}`}
-                          aria-hidden="true"
-                        />
-                        {localLikeCount.toLocaleString()}
-                      </span>
-                    </>
-                  )}
-                </div>
+                  {/* Use high-contrast --color-highlight token instead of translucent --color-accent */}
+                  <span
+                    className={`inline-flex items-center gap-1 ${isLiked ? "font-semibold text-[var(--color-highlight)]" : ""}`}
+                  >
+                    <Heart
+                      className={`h-3.5 w-3.5 ${isLiked ? "fill-current" : ""}`}
+                      aria-hidden="true"
+                    />
+                    {localLikeCount.toLocaleString()}
+                  </span>
+                </>
+              )}
+            </div>
 
-                {post.tags.length > 0 && (
-                  <div className="mt-4 flex flex-wrap items-center gap-1.5">
-                    {post.tags.map((tag) => {
-                      const [backPath, backQuery] = backTo.split("?");
-                      const tagParams = new URLSearchParams(backQuery ?? "");
-                      tagParams.set("tag", tag.slug);
-                      tagParams.delete("page");
-                      return (
-                        <Link
-                          key={tag.id}
-                          to={`${backPath}?${tagParams.toString()}`}
-                          className="rounded-full bg-[var(--color-muted)] px-2.5 py-0.5 text-xs font-medium text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-primary)]/10 hover:text-[var(--color-primary)]"
-                        >
-                          #{tag.name}
-                        </Link>
-                      );
-                    })}
-                  </div>
-                )}
-              </header>
+            {post.tags.length > 0 && (
+              <div className="mt-3.5 flex flex-wrap items-center gap-1.5">
+                {post.tags.map((tag) => {
+                  const [backPath, backQuery] = backTo.split("?");
+                  const tagParams = new URLSearchParams(backQuery ?? "");
+                  tagParams.set("tag", tag.slug);
+                  tagParams.delete("page");
+                  return (
+                    <Link
+                      key={tag.id}
+                      to={`${backPath}?${tagParams.toString()}`}
+                      className="rounded-full bg-[var(--color-muted)] px-2.5 py-0.5 text-xs font-medium text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-primary)]/10 hover:text-[var(--color-primary)]"
+                    >
+                      #{tag.name}
+                    </Link>
+                  );
+                })}
+              </div>
+            )}
+          </header>
 
-              {/* Mobile/tablet collapsible TOC */}
-              <MobileTableOfContents
-                items={tocItems}
-                activeId={activeTocId}
-                title={t("toc_title")}
+          {/* Cover image aligned cleanly inside the 768px editorial reading column */}
+          {post.coverImage && (
+            <div
+              data-testid="post-detail-cover"
+              className="mb-6 overflow-hidden rounded-2xl border border-[var(--color-border)]/80 shadow-sm"
+              style={{ aspectRatio: heroAspectRatio }}
+            >
+              <LazyImage
+                src={post.coverImage}
+                alt={post.title}
+                className="h-full w-full"
+                style={{ aspectRatio: heroAspectRatio, height: "100%" }}
+                objectFit="cover"
+                priority={true}
               />
+            </div>
+          )}
 
+          {/* Mobile/tablet collapsible TOC positioned above the prose card */}
+          <MobileTableOfContents items={tocItems} activeId={activeTocId} title={t("toc_title")} />
+
+          <Card data-testid="post-detail-body-card" className="rounded-2xl shadow-sm">
+            <CardContent className="p-5 sm:p-9">
               <MarkdownContent html={sanitizedContent} />
 
               {/* High-contrast like reaction bar using --color-highlight */}

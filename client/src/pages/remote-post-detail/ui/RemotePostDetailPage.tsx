@@ -178,13 +178,17 @@ export default function RemotePostDetailPage() {
 
   if (isLoading) {
     return (
-      <div className="mx-auto flex max-w-[1040px] flex-col gap-5">
-        <Skeleton className="h-8 w-28 rounded-lg" />
-        <Skeleton className="aspect-[2/1] w-full rounded-2xl" />
-        <div className="max-w-3xl space-y-4 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-6 sm:p-9">
-          <Skeleton className="h-9 w-4/5" />
-          <Skeleton className="h-4 w-1/2" />
-          <Skeleton className="mt-6 h-48 w-full" />
+      <div className="mx-auto max-w-[1040px]">
+        <div className="max-w-3xl space-y-5">
+          <Skeleton className="h-8 w-28 rounded-lg" />
+          <div className="space-y-3">
+            <Skeleton className="h-9 w-4/5" />
+            <Skeleton className="h-4 w-1/2" />
+          </div>
+          <Skeleton className="aspect-[2/1] w-full rounded-2xl" />
+          <div className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-6 sm:p-9">
+            <Skeleton className="h-48 w-full" />
+          </div>
         </div>
       </div>
     );
@@ -208,125 +212,124 @@ export default function RemotePostDetailPage() {
       <ReadingProgressBar />
       <SEOHead title={post.title} description={post.excerpt ?? undefined} />
 
-      {/* Top utility bar */}
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2" data-print-hide>
-        <Button variant="ghost" size="sm" asChild>
-          <Link to={backTo}>
-            <ArrowLeft className="mr-1 h-4 w-4" aria-hidden="true" />
-            {t("post_go_list")}
-          </Link>
-        </Button>
-        {safeRemoteUri && (
-          <a
-            href={safeRemoteUri}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="border-border bg-surface text-primary hover:border-primary inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold shadow-xs transition-colors"
-          >
-            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-            {t("post_view_original")}
-          </a>
-        )}
-      </div>
-
-      {/* Plan B hero cover placed prominently above article and sticky TOC */}
-      {post.coverImage && (
-        <div
-          className="mb-6 overflow-hidden rounded-2xl border border-[var(--color-border)]/80 shadow-md"
-          style={{ aspectRatio: heroAspectRatio }}
-        >
-          <LazyImage
-            src={post.coverImage}
-            alt={post.title}
-            className="h-full w-full"
-            style={{ aspectRatio: heroAspectRatio, height: "100%" }}
-            objectFit="cover"
-            priority={true}
-          />
-        </div>
-      )}
-
-      {/* Two-column editorial layout matching PostDetailPage */}
+      {/* Plan A two-column editorial layout matching PostDetailPage */}
       <div className={hasToc ? "flex items-start gap-10" : ""}>
         <article className={`max-w-3xl min-w-0 flex-1 ${hasToc ? "" : "mx-auto"}`}>
-          <Card className="rounded-2xl shadow-sm">
-            <CardContent className="p-5 sm:p-9">
-              <header className="mb-7 border-b border-[var(--color-border)]/80 pb-6">
-                <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-                  <div className="min-w-0 flex-1">
-                    <h1 className="post-headline mb-3 text-2xl leading-tight font-extrabold tracking-tight text-[var(--color-text)] sm:text-3xl">
-                      {post.title}
-                    </h1>
-                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[var(--color-text-secondary)] sm:text-sm">
-                      {post.authorName && (
-                        <>
-                          <span className="font-medium text-[var(--color-text)]">
-                            {post.authorName}
-                          </span>
-                          <span aria-hidden="true" className="opacity-50">
-                            ·
-                          </span>
-                        </>
-                      )}
-                      <span className="inline-flex items-center gap-1">
-                        <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
-                        {formatDate(post.remoteCreatedAt)}
+          {/* Top utility bar */}
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-2" data-print-hide>
+            <Button variant="ghost" size="sm" asChild>
+              <Link to={backTo}>
+                <ArrowLeft className="mr-1 h-4 w-4" aria-hidden="true" />
+                {t("post_go_list")}
+              </Link>
+            </Button>
+            {safeRemoteUri && (
+              <a
+                href={safeRemoteUri}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="border-border bg-surface text-primary hover:border-primary inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold shadow-xs transition-colors"
+              >
+                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                {t("post_view_original")}
+              </a>
+            )}
+          </div>
+
+          {/* Plan A editorial header above cover image and prose card */}
+          <header className="mb-6">
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+              <div className="min-w-0 flex-1">
+                <h1 className="post-headline mb-3 text-2xl leading-tight font-extrabold tracking-tight text-[var(--color-text)] sm:text-3xl">
+                  {post.title}
+                </h1>
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[var(--color-text-secondary)] sm:text-sm">
+                  {post.authorName && (
+                    <>
+                      <span className="font-medium text-[var(--color-text)]">
+                        {post.authorName}
                       </span>
                       <span aria-hidden="true" className="opacity-50">
                         ·
                       </span>
-                      <span className="inline-flex items-center gap-1">
-                        <Clock className="h-3.5 w-3.5" aria-hidden="true" />
-                        {t("reading_time_min", { min: String(readingMinutes) })}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Original blog attribution card — only link validated http/https URLs */}
-                  {post.remoteBlog && safeRemoteSiteUrl && (
-                    <a
-                      href={safeRemoteSiteUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="flex shrink-0 items-center gap-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-background)]/60 p-3 transition-colors hover:border-[var(--color-primary)]/50 sm:max-w-[220px]"
-                      data-print-hide
-                    >
-                      {post.remoteBlog.avatarUrl ? (
-                        <img
-                          src={post.remoteBlog.avatarUrl}
-                          alt={post.remoteBlog.displayName ?? ""}
-                          width={40}
-                          height={40}
-                          className="h-10 w-10 shrink-0 rounded-full object-cover"
-                        />
-                      ) : (
-                        <DefaultAvatar size={40} />
-                      )}
-                      <div className="min-w-0">
-                        {post.remoteBlog.blogTitle && (
-                          <p className="truncate text-xs font-semibold text-[var(--color-text)]">
-                            {post.remoteBlog.blogTitle}
-                          </p>
-                        )}
-                        <p className="truncate text-xs text-[var(--color-text-secondary)]">
-                          {post.remoteBlog.displayName ?? post.remoteBlog.siteUrl}
-                        </p>
-                        <p className="mt-0.5 flex items-center gap-1 text-xs font-medium text-[var(--color-primary)]">
-                          <ExternalLink className="h-2.5 w-2.5" aria-hidden="true" />
-                          {t("remote_post_visit_blog")}
-                        </p>
-                      </div>
-                    </a>
+                    </>
                   )}
+                  <span className="inline-flex items-center gap-1">
+                    <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
+                    {formatDate(post.remoteCreatedAt)}
+                  </span>
+                  <span aria-hidden="true" className="opacity-50">
+                    ·
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                    {t("reading_time_min", { min: String(readingMinutes) })}
+                  </span>
                 </div>
-              </header>
+              </div>
 
-              <MobileTableOfContents
-                items={tocItems}
-                activeId={activeTocId}
-                title={t("toc_title")}
+              {/* Original blog attribution card — only link validated http/https URLs */}
+              {post.remoteBlog && safeRemoteSiteUrl && (
+                <a
+                  href={safeRemoteSiteUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex shrink-0 items-center gap-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-3 shadow-xs transition-colors hover:border-[var(--color-primary)]/50 sm:max-w-[220px]"
+                  data-print-hide
+                >
+                  {post.remoteBlog.avatarUrl ? (
+                    <img
+                      src={post.remoteBlog.avatarUrl}
+                      alt={post.remoteBlog.displayName ?? ""}
+                      width={40}
+                      height={40}
+                      className="h-10 w-10 shrink-0 rounded-full object-cover"
+                    />
+                  ) : (
+                    <DefaultAvatar size={40} />
+                  )}
+                  <div className="min-w-0">
+                    {post.remoteBlog.blogTitle && (
+                      <p className="truncate text-xs font-semibold text-[var(--color-text)]">
+                        {post.remoteBlog.blogTitle}
+                      </p>
+                    )}
+                    <p className="truncate text-xs text-[var(--color-text-secondary)]">
+                      {post.remoteBlog.displayName ?? post.remoteBlog.siteUrl}
+                    </p>
+                    <p className="mt-0.5 flex items-center gap-1 text-xs font-medium text-[var(--color-primary)]">
+                      <ExternalLink className="h-2.5 w-2.5" aria-hidden="true" />
+                      {t("remote_post_visit_blog")}
+                    </p>
+                  </div>
+                </a>
+              )}
+            </div>
+          </header>
+
+          {/* Cover image aligned cleanly inside the 768px reading rail */}
+          {post.coverImage && (
+            <div
+              data-testid="remote-post-detail-cover"
+              className="mb-6 overflow-hidden rounded-2xl border border-[var(--color-border)]/80 shadow-sm"
+              style={{ aspectRatio: heroAspectRatio }}
+            >
+              <LazyImage
+                src={post.coverImage}
+                alt={post.title}
+                className="h-full w-full"
+                style={{ aspectRatio: heroAspectRatio, height: "100%" }}
+                objectFit="cover"
+                priority={true}
               />
+            </div>
+          )}
 
+          {/* Mobile/tablet collapsible TOC above prose card */}
+          <MobileTableOfContents items={tocItems} activeId={activeTocId} title={t("toc_title")} />
+
+          <Card data-testid="remote-post-detail-body-card" className="rounded-2xl shadow-sm">
+            <CardContent className="p-5 sm:p-9">
               <div
                 className="prose dark:prose-invert md:prose-lg max-w-none"
                 dangerouslySetInnerHTML={{ __html: sanitizedContent }}
