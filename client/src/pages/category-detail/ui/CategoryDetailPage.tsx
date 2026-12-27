@@ -130,16 +130,23 @@ export default function CategoryDetailPage() {
             type="collectionpage"
             url={`${window.location.origin}/category/${category.slug}`}
           />
-          <Card className="mb-6">
-            <CardContent className="p-8">
+          <Card className="mb-6 rounded-2xl">
+            <CardContent className="p-6 sm:p-8">
               <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                 <div className="flex-1">
-                  <h1 className="text-text mb-2 text-2xl font-bold">{category.name}</h1>
+                  <h1 className="post-headline text-text mb-2 text-2xl font-extrabold tracking-tight sm:text-3xl">
+                    {category.name}
+                  </h1>
                   {category.description && (
-                    <p className="text-text-secondary mb-3">{category.description}</p>
+                    <p className="text-text-secondary mb-3.5 text-sm leading-relaxed sm:text-base">
+                      {category.description}
+                    </p>
                   )}
-                  <div className="flex flex-wrap gap-3">
-                    <Badge variant="secondary">
+                  <div className="flex flex-wrap gap-2">
+                    <Badge
+                      variant="secondary"
+                      className="bg-[var(--color-primary)]/10 text-[var(--color-primary)]"
+                    >
                       {category.postCount.toLocaleString()} {t("cat_posts_count")}
                     </Badge>
                     <Badge variant="outline">
@@ -152,27 +159,28 @@ export default function CategoryDetailPage() {
                     href={`/category/${category.slug}/rss.xml`}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="border-border text-text-secondary hover:border-primary hover:text-primary flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-sm transition-colors"
+                    className="border-border bg-surface text-text-secondary hover:border-primary hover:text-primary flex items-center gap-1 rounded-full border px-3 py-1.5 text-xs font-semibold shadow-xs transition-colors"
                     title="RSS Feed"
                   >
-                    <Rss className="h-4 w-4" />
+                    <Rss className="h-3.5 w-3.5" aria-hidden="true" />
                     RSS
                   </a>
                   <Button
                     variant="outline"
                     size="sm"
+                    className="rounded-full"
                     onClick={() => {
                       setShowSubscribe(true);
                     }}
                   >
-                    <Rss className="mr-1 h-4 w-4" />
+                    <Rss className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
                     {t("cat_subscribe")}
                   </Button>
                 </div>
               </div>
               {descHtml && (
                 <div
-                  className="prose dark:prose-invert mt-4 max-w-none"
+                  className="prose dark:prose-invert mt-5 max-w-none border-t border-[var(--color-border)]/70 pt-4"
                   dangerouslySetInnerHTML={{ __html: sanitizeHtml(descHtml) }}
                 />
               )}
@@ -184,7 +192,10 @@ export default function CategoryDetailPage() {
       {/* Search — only shown when posts exist or search is active */}
       {(!isLoading && posts && posts.items.length > 0) || currentSearch ? (
         <div className="relative mb-6">
-          <Search className="text-text-secondary absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2" />
+          <Search
+            className="text-text-secondary pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2"
+            aria-hidden="true"
+          />
           <Input
             value={searchInput}
             onChange={(e) => {
@@ -192,13 +203,13 @@ export default function CategoryDetailPage() {
             }}
             placeholder={t("home_search_placeholder")}
             aria-label={t("home_search_placeholder")}
-            className="pr-8 pl-9"
+            className="bg-surface rounded-xl py-2.5 pr-9 pl-10 shadow-xs"
           />
           {searchInput && (
             <button
               type="button"
               onClick={clearSearch}
-              className="text-text-secondary hover:text-text absolute top-1/2 right-3 -translate-y-1/2"
+              className="text-text-secondary hover:text-text absolute top-1/2 right-3 -translate-y-1/2 rounded-full p-0.5 transition-colors"
               aria-label={t("home_search_clear")}
             >
               <X className="h-4 w-4" />
@@ -208,41 +219,53 @@ export default function CategoryDetailPage() {
       ) : null}
 
       {currentTag && (
-        <div className="mb-4 flex items-center gap-2">
-          <Tag className="text-text-secondary h-4 w-4" />
-          <span className="text-text-secondary text-sm">
-            {t("home_tag_filter", { tag: currentTag })}
+        <div className="mb-5 flex items-center">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--color-primary)]/30 bg-[var(--color-primary)]/10 px-3 py-1 text-xs font-semibold text-[var(--color-primary)]">
+            <Tag className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{t("home_tag_filter", { tag: currentTag })}</span>
+            <button
+              type="button"
+              onClick={() => {
+                const ps = new URLSearchParams(searchParams);
+                ps.delete("tag");
+                ps.set("page", "1");
+                setSearchParams(ps);
+              }}
+              className="ml-0.5 rounded-full p-0.5 transition-colors hover:bg-[var(--color-primary)]/20"
+              aria-label={t("home_tag_clear")}
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
           </span>
-          <button
-            type="button"
-            onClick={() => {
-              const ps = new URLSearchParams(searchParams);
-              ps.delete("tag");
-              ps.set("page", "1");
-              setSearchParams(ps);
-            }}
-            className="text-text-secondary hover:text-text"
-            aria-label={t("home_tag_clear")}
-          >
-            <X className="h-4 w-4" />
-          </button>
         </div>
       )}
 
       {isLoading ? (
-        <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-6">
           {Array.from({ length: 3 }).map((_, i) => (
-            <Skeleton key={i} className="h-48 w-full" />
+            <div
+              key={i}
+              className="border-border bg-surface overflow-hidden rounded-2xl border shadow-sm"
+            >
+              <Skeleton className="aspect-[2/1] w-full rounded-none" />
+              <div className="p-5 sm:p-7">
+                <Skeleton className="mb-3 h-5 w-24 rounded-full" />
+                <Skeleton className="mb-2 h-6 w-3/4" />
+                <Skeleton className="mb-4 h-4 w-5/6" />
+              </div>
+            </div>
           ))}
         </div>
       ) : posts && posts.items.length > 0 ? (
         <>
-          <div className="flex flex-col gap-4">
+          {/* Align card vertical gap with HomePage for consistent editorial rhythm */}
+          <div className="flex flex-col gap-6">
             {posts.items.map((p, index) => (
               <PostCard
                 key={p.id}
                 post={p}
                 priority={lazy_load_images === "false" || index === 0}
+                deferred={index >= 2}
               />
             ))}
           </div>

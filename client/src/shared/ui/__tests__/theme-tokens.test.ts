@@ -11,6 +11,7 @@ const globalCss = fs.readFileSync(
 // Required theme tokens that must exist in both light and dark themes
 const REQUIRED_TOKENS = [
   "--color-primary",
+  "--color-highlight",
   "--color-background",
   "--color-surface",
   "--color-text",

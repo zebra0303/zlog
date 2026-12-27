@@ -13,11 +13,14 @@ export function CategoryBadge({
 }) {
   return (
     <Link to={slug === "all" ? "/" : `/?category=${slug}`}>
+      {/* Refined pill styling with clear active contrast across light and dark themes */}
       <Badge
         variant={isActive ? "default" : "outline"}
         className={cn(
-          "cursor-pointer transition-colors hover:bg-[var(--color-primary)] hover:text-white",
-          isActive && "bg-[var(--color-primary)]",
+          "cursor-pointer px-3 py-1 text-xs font-semibold transition-all",
+          isActive
+            ? "border-transparent bg-[var(--color-primary)] text-white shadow-xs"
+            : "border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-secondary)] hover:border-[var(--color-primary)]/50 hover:text-[var(--color-primary)]",
         )}
       >
         {name}

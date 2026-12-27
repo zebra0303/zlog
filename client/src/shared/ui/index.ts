@@ -28,3 +28,5 @@ export * from "./useConfirm";
 export * from "./OfflineFallback";
 export * from "./NotFoundFallback";
 export * from "./ScrollToTop";
+export * from "./ReadingProgressBar";
+export * from "./TableOfContents";
